@@ -284,8 +284,9 @@ async function loadChart() {
     try { calcIndicators(); } catch(_) {}
     try { runElliott(); } catch(_) {}
     await loadDrawings();
-    // Dejar que el chart renderice antes de dibujar overlays
-    requestAnimationFrame(() => { redraw(); updateBar(); });
+    _redrawTries=0;
+    redraw();
+    updateBar();
     setSave('✓ Listo','ok');
   } catch(e) { setSave('Error: '+e.message,'err'); }
 }
@@ -566,11 +567,24 @@ function updateEWBadge() {
 function pY(p){ return cSeries?.priceToCoordinate(p) ?? null; }
 function tX(t){ return chart?.timeScale().timeToCoordinate(t) ?? null; }
 function fp(n){ return n>10000?n.toFixed(0):n>100?n.toFixed(2):n.toFixed(4); }
+function chartReady(){
+  if(!cSeries||!chart) return false;
+  const test=candles.length?candles[Math.floor(candles.length/2)]:null;
+  if(!test) return false;
+  return pY(test.close)!=null && tX(test.time)!=null;
+}
 
 // ── CANVAS — RENDER COMPLETO ──────────────────────────────────────
+let _redrawTries=0;
 function redraw() {
   const dc=document.getElementById('DC');
   if(!dc||!cSeries)return;
+  if(!chartReady()){
+    _redrawTries++;
+    if(_redrawTries<60) setTimeout(redraw, 250);
+    return;
+  }
+  _redrawTries=0;
   const ctx=dc.getContext('2d');
   ctx.clearRect(0,0,dc.width,dc.height);
   if(!candles.length)return;
