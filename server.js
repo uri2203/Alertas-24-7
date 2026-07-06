@@ -23,6 +23,7 @@ import { drawingsRouter }  from './routes/drawings.js';
 import { backtestRouter }  from './routes/backtest.js';
 import { optimizerRouter } from './routes/optimizer.js';
 import { agentRouter } from './routes/agent.js';
+import simTradingRouter from './routes/sim-trading.js';
 import { startScanner } from './engine/scanner.js';
 import { getJournalStats, getRecentTrades, getErrorAnalysis, getLessonsLearned, exportJournal } from './engine/journal.js';
 import { getPortfolioSummary, checkEmergencyStop } from './engine/portfolio.js';
@@ -134,6 +135,7 @@ app.use('/api/drawings',  requireAuth, drawingsRouter());
 app.use('/api/backtest',  requireAuth, backtestRouter());
   app.use('/api/optimizer', requireAuth, optimizerRouter());
   app.use('/api/agent',    requireAuth, agentRouter());
+  app.use('/api/sim-trading', requireAuth, simTradingRouter);
 
 // ── JOURNAL API ─────────────────────────────────────────────
 app.get('/api/journal', requireAuth, (req, res) => {

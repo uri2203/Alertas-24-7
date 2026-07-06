@@ -209,13 +209,13 @@ export function geneticOptimize(candles, tf, {
 
   for (let gen = 0; gen < generations; gen++) {
     // Evaluate fitness
-    const fitnessScores = population.map(g => calcFitness(g, candles, tf));
+    const fitnessScores = population.map(g => { try { return calcFitness(g, candles, tf); } catch(_) { return -100; } });
 
     // Track best
     const bestIdx = fitnessScores.indexOf(Math.max(...fitnessScores));
     const bestGene = population[bestIdx];
     const bestFitness = fitnessScores[bestIdx];
-    history.push({ gen, bestFitness, avgFitness: fitnessScores.reduce((a, b) => a + b, 0) / fitnessScores.length });
+    history.push({ gen, bestFitness: bestFitness ?? 0, avgFitness: fitnessScores.reduce((a, b) => a + b, 0) / fitnessScores.length });
 
     // Sort by fitness
     const sorted = population.map((g, i) => ({ gene: g, fit: fitnessScores[i] }))
@@ -237,12 +237,12 @@ export function geneticOptimize(candles, tf, {
   }
 
   // Final evaluation
-  const finalFitness = population.map(g => calcFitness(g, candles, tf));
+  const finalFitness = population.map(g => { try { return calcFitness(g, candles, tf); } catch(_) { return -100; } });
   const bestIdx = finalFitness.indexOf(Math.max(...finalFitness));
 
   return {
     bestGene: population[bestIdx],
-    bestFitness: finalFitness[bestIdx],
+    bestFitness: finalFitness[bestIdx] || 0,
     history,
     allGenes: population,
     allFitness: finalFitness,

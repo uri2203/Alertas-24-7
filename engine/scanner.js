@@ -17,6 +17,7 @@ import { analyzeCorrelation } from './correlation.js';
 import { canOpenPosition, managePosition, getPositionStats } from './position.js';
 import { checkPortfolioRisk, registerPosition, registerPositionClose, checkEmergencyStop, getPortfolioSummary, resetDaily } from './portfolio.js';
 import { logTrade, closeTrade, getJournalStats, getRecentTrades } from './journal.js';
+import { openSimTrade, closeSimTrade, evaluateSimTrades, getSimStatus, resetSimAccount } from './sim-trading.js';
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -374,7 +375,7 @@ async function autoOptimize(config) {
         STATE.optimizer.optimized++;
         STATE.optimizer.lastRun = new Date().toISOString();
 
-        console.log(`[OPT] ${sym} ${tf}: fitness=${result.bestFitness.toFixed(4)}`);
+        console.log(`[OPT] ${sym} ${tf}: fitness=${result.bestFitness != null ? result.bestFitness.toFixed(4) : 'N/A'}`);
         await new Promise(r => setTimeout(r, 500));
       } catch (e) {
         console.error(`[OPT] Error ${sym}/${tf}: ${e.message}`);
@@ -404,6 +405,7 @@ async function runCycle(config) {
     STATE.session = 'Pausado';
     console.log('[SCANNER] Pausado - evaluando resultados pendientes...');
     await evaluatePending(fetchCandles).catch(() => {});
+    await evaluateSimTrades(fetchCandles).catch(() => {});
     return;
   }
 
@@ -412,6 +414,7 @@ async function runCycle(config) {
   if (!session) {
     console.log('[SCANNER] Fuera de horario.');
     await evaluatePending(fetchCandles).catch(() => {});
+    await evaluateSimTrades(fetchCandles).catch(() => {});
     return;
   }
 
@@ -446,7 +449,7 @@ async function runCycle(config) {
   sentThisCycle.clear();
 
   // ═══ CANDIDATOS DEL CICLO (para best-of-cycle) ════════════════
-  const candidates = [];
+  let candidates = [];
 
   for (const sym of config.symbols) {
     try {
@@ -703,30 +706,52 @@ async function runCycle(config) {
       }
     }
 
+    // ═══ TRADE JOURNAL: Registrar trade ═════════════════════════
+    let journalEntry = null;
+    try {
+      journalEntry = logTrade({
+        sym,
+        tf: entryTF,
+        direction,
+        entryPrice: STATE.prices[sym] || 0,
+        entryTime: new Date().toISOString(),
+        reasons: reasons.slice(0, 5),
+        score,
+        quality,
+        newsScore: newsContext?.score || 0,
+        agentConfidence: cand.agentConfidence || 0,
+        regime: regime?.regime || 'unknown',
+        stopLoss: sig.sl,
+        takeProfit: sig.t1,
+        positionSize: agentSizing?.multiplier || 1,
+        riskReward: sig.rr,
+      });
+    } catch (_) {}
+
+    // ═══ SIM TRADING: Ejecutar trade simulado ═════════════════
+    try {
+      openSimTrade({
+        sym,
+        tf: entryTF,
+        direction,
+        entryPrice: STATE.prices[sym] || 0,
+        score,
+        quality,
+        reasons: reasons.slice(0, 5),
+        agentConfidence: cand.agentConfidence || 0,
+        newsScore: newsContext?.score || 0,
+        regime: regime?.regime || 'unknown',
+        stopLoss: sig.sl,
+        takeProfit: sig.t1,
+        riskReward: sig.rr,
+      });
+    } catch (_) {}
+
     // Track
     trackSignal(sym, entryTF, sig, false, {
       journalId: journalEntry?.id || null,
       newsScore: newsContext?.score || 0,
       candles: entryCandles || null,
-    });
-
-    // ═══ TRADE JOURNAL: Registrar trade ═════════════════════════
-    const journalEntry = logTrade({
-      sym,
-      tf: entryTF,
-      direction,
-      entryPrice: STATE.prices[sym] || 0,
-      entryTime: new Date().toISOString(),
-      reasons: reasons.slice(0, 5),
-      score,
-      quality,
-      newsScore: newsContext?.score || 0,
-      agentConfidence: cand.agentConfidence || 0,
-      regime: regime?.regime || 'unknown',
-      stopLoss: sig.sl,
-      takeProfit: sig.t1,
-      positionSize: agentSizing?.multiplier || 1,
-      riskReward: sig.rr,
     });
 
     // ═══ PORTFOLIO: Registrar posición ══════════════════════════
@@ -768,6 +793,7 @@ async function runCycle(config) {
   if (removed > 0) console.log(`   ${removed} señal(es) vencida(s) eliminada(s).`);
 
   await evaluatePending(fetchCandles).catch(() => {});
+  await evaluateSimTrades(fetchCandles).catch(() => {});
 
   STATE.isScanning = false;
   const structInfo = ` | Struct: ${STATE.structure.elite} elite, ${STATE.structure.strong} strong, ${STATE.structure.filtered} filtradas`;
