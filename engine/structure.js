@@ -295,15 +295,14 @@ export function detectPullback(candles, structure, blocks, fvgs) {
 }
 
 // ── FILTRO DE SPREAD ──────────────────────────────────────────
-// Spread máximo aceptable: 0.1% del precio
-export function checkSpread(candles, maxSpreadPct = 0.1) {
+// Spread máximo aceptable: 3% del precio (para velas 1h/4h)
+export function checkSpread(candles, maxSpreadPct = 3) {
   if (!candles || candles.length < 2) return { ok: true, spread: 0 };
 
   const last = candles[candles.length - 1];
   const prev = candles[candles.length - 2];
 
   // Spread estimado: diferencia entre close actual y close anterior
-  // como proxy del spread real (necesitaríamos bid/ask para spread exacto)
   const priceChange = Math.abs(last.close - prev.close) / prev.close * 100;
 
   // También usar high-low como indicador de spread intra-vela

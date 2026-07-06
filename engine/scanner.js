@@ -828,21 +828,23 @@ export async function startScanner(config) {
   // Cargar parametros optimizados guardados
   loadOptimizedParams();
 
-  // Entrenar ML al iniciar
-  try {
-    await trainMLClassifier(config);
-  } catch (e) {
-    console.error('[ML] Error entrenando:', e.message);
-  }
-
-  // Auto-optimizar si no hay parametros guardados
-  if (Object.keys(STATE.optimizedParams).length === 0) {
+  // Entrenar ML al iniciar (background - no bloquear servidor)
+  setImmediate(async () => {
     try {
-      await autoOptimize(config);
+      await trainMLClassifier(config);
     } catch (e) {
-      console.error('[OPT] Error auto-optimizando:', e.message);
+      console.error('[ML] Error entrenando:', e.message);
     }
-  }
+
+    // Auto-optimizar si no hay parametros guardados
+    if (Object.keys(STATE.optimizedParams).length === 0) {
+      try {
+        await autoOptimize(config);
+      } catch (e) {
+        console.error('[OPT] Error auto-optimizando:', e.message);
+      }
+    }
+  });
 
   runCycle(config);
   setInterval(() => runCycle(config), 15 * 60 * 1000); // Cada 15 minutos (calidad > cantidad)
