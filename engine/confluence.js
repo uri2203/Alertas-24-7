@@ -148,9 +148,9 @@ export function complementaryIndicators(candles) {
   const ema50 = ema(candles.map(c => c.close), 50);
 
   // Volumen: comparar con promedio de 20 velas
-  const volumes = candles.slice(-20).map(c => c.volume || 0);
+  const volumes = candles.slice(-20).map(c => c.vol || 0);
   const avgVol = volumes.reduce((a, b) => a + b, 0) / volumes.length;
-  const currentVol = last.volume || 0;
+  const currentVol = last.vol || 0;
   const volRatio = avgVol > 0 ? currentVol / avgVol : 1;
 
   // Momentum: comparar close actual con close de 10 velas atrás

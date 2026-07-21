@@ -1,6 +1,6 @@
 {
   "name": "trading-dashboard-pro",
-  "version": "7.0.0",
+  "version": "8.0.0",
   "description": "Professional modular trading dashboard — Elliott, Hurst, Fibonacci, Pivots, VPOC, Sessions, RSI, Telegram 24/7, Scanner multi-par",
   "main": "server.js",
   "type": "module",

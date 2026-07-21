@@ -547,7 +547,7 @@ async function runCycle(config) {
       if (obConfluence?.isStrong) {
         // Bonus de score por confluencia de OB
         structResult.score = Math.min(100, structResult.score + 5);
-        reasons.push('ob_confluence_multi_tf');
+        structResult.reasons.push('ob_confluence_multi_tf');
       }
 
       // ═══ FILTROS ADICIONALES ══════════════════════════════════
@@ -720,7 +720,7 @@ async function runCycle(config) {
         quality,
         newsScore: newsContext?.score || 0,
         agentConfidence: cand.agentConfidence || 0,
-        regime: regime?.regime || 'unknown',
+        regime: cand.newsContext?.level || 'unknown',
         stopLoss: sig.sl,
         takeProfit: sig.t1,
         positionSize: agentSizing?.multiplier || 1,
@@ -740,7 +740,7 @@ async function runCycle(config) {
         reasons: reasons.slice(0, 5),
         agentConfidence: cand.agentConfidence || 0,
         newsScore: newsContext?.score || 0,
-        regime: regime?.regime || 'unknown',
+        regime: cand.newsContext?.level || 'unknown',
         stopLoss: sig.sl,
         takeProfit: sig.t1,
         riskReward: sig.rr,

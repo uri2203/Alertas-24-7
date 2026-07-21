@@ -165,9 +165,6 @@ app.get('/api/portfolio', requireAuth, (req, res) => {
   } catch (e) { res.status(500).json({ ok: false, error: e.message }); }
 });
 
-// ── STATIC FILES ───────────────────────────────────────────────
-app.use(express.static(path.join(__dirname, 'public')));
-
 // ── CATCH-ALL (SPA) ────────────────────────────────────────────
 app.get('*', (_, res) => res.sendFile(path.join(__dirname, 'public', 'index.html')));
 
