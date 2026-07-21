@@ -48,13 +48,13 @@ const alertCooldown  = {};
 const lastDirSent    = {};
 const mayorCache     = {};
 const MAYOR_CACHE_MS = 3 * 60 * 1000;
-const ANTI_CONTRA_MS = 4 * 60 * 60 * 1000; // 4 horas (calidad > cantidad)
+const ANTI_CONTRA_MS = 2 * 60 * 60 * 1000; // 2 horas (bajado de 4h)
 const OPT_RETRAIN_MS = 6 * 60 * 60 * 1000;
 
 // ═══ CONFIGURACIÓN DE CALIDAD ══════════════════════════════════
 const MIN_QUALITY = 'strong';  // 'elite' (85+) o 'strong' (70+)
-const MIN_SCORE_STRUCTURE = 85; // Solo señales ELITE (subió de 70)
-const BEST_OF_CYCLE = true;    // Solo la señal #1 por escaneo
+const MIN_SCORE_STRUCTURE = 70; // Señales strong+ (bajado de 85 para más frecuencia)
+const BEST_OF_CYCLE = false;   // Enviar hasta 3 señales por escaneo
 
 // ── ML CLASSIFIER GLOBAL ─────────────────────────────────────────
 let mlClassifier = new LogisticClassifier();
@@ -589,8 +589,8 @@ async function runCycle(config) {
       if (STATE.agent.trained && entryCandles) {
         const agentDec = agentPredict(entryCandles, newsContext?.score || 0);
 
-        // Filtro de confianza mínima: solo trades con >75% confianza
-        if (agentDec.action === 'SKIP' || agentDec.confidence < 0.75) {
+        // Filtro de confianza mínima: solo trades con >60% confianza
+        if (agentDec.action === 'SKIP' || agentDec.confidence < 0.60) {
           STATE.agent.skipped++;
           console.log(`   [AGENT] ${sym} SKIP (${(agentDec.confidence * 100).toFixed(0)}%) — ${agentDec.riskLevel}`);
           continue;
@@ -674,8 +674,8 @@ async function runCycle(config) {
   // Ordenar por score (mayor primero)
   candidates.sort((a, b) => b.score - a.score);
 
-  // Enviar solo la mejor señal (o las que superen 85 si BEST_OF_CYCLE está activo)
-  const toSend = BEST_OF_CYCLE ? [candidates[0]] : candidates.filter(c => c.score >= 85);
+  // Enviar hasta 3 señales por ciclo (ordenadas por score)
+  const toSend = BEST_OF_CYCLE ? [candidates[0]] : candidates.slice(0, 3);
 
   for (const cand of toSend) {
     const { sym, direction, score, quality, reasons, multiTF, indicators, entryTF, candles, agentSizing, newsContext } = cand;
@@ -766,7 +766,7 @@ async function runCycle(config) {
     // Enviar a Telegram
     try {
       const msg = buildAlertMessage(sym, entryTF, sig);
-      await sendTelegram(msg);
+      await sendTelegram(config.telegram.token, config.telegram.chatId, msg);
       console.log(`   ✅ [ENVIADO] ${sym} ${entryTF} ${direction} — Score: ${score}/100 (${quality})`);
     } catch (e) {
       console.error(`   ❌ Error enviando ${sym}:`, e.message);

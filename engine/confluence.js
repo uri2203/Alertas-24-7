@@ -170,9 +170,9 @@ export function complementaryIndicators(candles) {
     volRatio: Math.round(volRatio * 100) / 100,
     momentum: Math.round(momentum * 10000) / 100, // En puntos base
     atrPct: Math.round(atrPct * 100) / 100,
-    priceAboveEMA20: last.close > ema20,
-    priceAboveEMA50: last.close > ema50,
-    ema20Above50: ema20 > ema50,
+    priceAboveEMA20: last.close > ema20[ema20.length - 1],
+    priceAboveEMA50: last.close > ema50[ema50.length - 1],
+    ema20Above50: ema20[ema20.length - 1] > ema50[ema50.length - 1],
     volumeConfirm: volRatio > 1.2,
   };
 }
@@ -289,19 +289,19 @@ export function structureScore(multiTF, indicators, symbol, entryCandles) {
   }
 
   // ═══ PENALIZACIONES ═══════════════════════════════════════
-  // Sin tendencia clara
+  // Sin tendencia clara (reducido de -30 a -15)
   if (multiTF.macroDirection === 'neutral') {
-    score = Math.max(0, score - 30);
+    score = Math.max(0, score - 15);
     reasons.push('penalizacion_sin_tendencia');
   }
 
-  // Sin pullback
+  // Sin pullback (reducido de -15 a -8)
   if (!multiTF.pullbackSetup) {
-    score = Math.max(0, score - 15);
+    score = Math.max(0, score - 8);
     reasons.push('penalizacion_sin_pullback');
   }
 
-  // TFs en contra
+  // TFs en contra (reducido de -10 a -5)
   if (multiTF.analysis) {
     const trends = Object.values(multiTF.analysis)
       .map(a => a?.structure?.trend)
@@ -309,7 +309,7 @@ export function structureScore(multiTF, indicators, symbol, entryCandles) {
     const bullish = trends.filter(t => t === 'uptrend').length;
     const bearish = trends.filter(t => t === 'downtrend').length;
     if (bullish > 0 && bearish > 0) {
-      score = Math.max(0, score - 10);
+      score = Math.max(0, score - 5);
       reasons.push('penalizacion_tfs_contradictorios');
     }
   }
