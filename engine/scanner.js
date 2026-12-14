@@ -42,12 +42,36 @@ export const STATE = {
   agent:        { trained: false, decisions: 0, skipped: 0, traded: 0 },
   structure:    { elite: 0, strong: 0, moderate: 0, weak: 0, filtered: 0 },
   optimizedParams: {},
+  telegram:     { enviados: 0, fallidos: 0, ultimoError: null, ultimoFallo: null },
 };
 
 const alertCooldown  = {};
 const lastDirSent    = {};
 const mayorCache     = {};
+const COOLDOWN_FILE  = join(DATA_DIR, 'cooldown.json');
+
+// El cooldown vivia solo en memoria: cualquier reinicio (deploy, caida, sleep del plan free)
+// lo borraba y la misma senal se re-alertaba de inmediato. Ahora sobrevive al reinicio.
+function cargarCooldown() {
+  try {
+    if (!existsSync(COOLDOWN_FILE)) return;
+    const d = JSON.parse(readFileSync(COOLDOWN_FILE, 'utf8'));
+    Object.assign(alertCooldown, d.alertCooldown || {});
+    Object.assign(lastDirSent,   d.lastDirSent   || {});
+    console.log(`[COOLDOWN] Restaurado: ${Object.keys(alertCooldown).length} cooldowns, ${Object.keys(lastDirSent).length} direcciones`);
+  } catch (e) { console.error('[COOLDOWN] No se pudo restaurar:', e.message); }
+}
+
+function guardarCooldown() {
+  try {
+    writeFileSync(COOLDOWN_FILE, JSON.stringify({ alertCooldown, lastDirSent }), 'utf8');
+  } catch (e) { console.error('[COOLDOWN] No se pudo guardar:', e.message); }
+}
 const MAYOR_CACHE_MS = 3 * 60 * 1000;
+const FETCH_TIMEOUT_MS = 10 * 1000;  // sin timeout, una conexion medio abierta cuelga el ciclo para siempre
+export const CICLO_MS = 15 * 60 * 1000;
+const PISO_SCORE  = 60;  // piso y techo del umbral adaptativo (antes el piso 80 lo invertia)
+const TECHO_SCORE = 95;
 const ANTI_CONTRA_MS = 2 * 60 * 60 * 1000; // 2 horas (bajado de 4h)
 const OPT_RETRAIN_MS = 6 * 60 * 60 * 1000;
 
@@ -101,6 +125,17 @@ function getOptimizedWeights(sym, tf) {
 }
 
 // ── CORRELACION ──────────────────────────────────────────────────
+// ── UMBRAL ADAPTATIVO ────────────────────────────────────────────
+// Ganando debe pedir MENOS calidad; perdiendo, MAS. El piso estaba en 80 con un
+// MIN_SCORE de 70, asi que daba 80 ganando y 75 perdiendo: invertido. Aqui ya no
+// puede invertirse sin que lo cace la prueba de fiabilidad.
+export function umbralAdaptativo(winRate, totalTrades) {
+  if (!(totalTrades >= 10)) return MIN_SCORE_STRUCTURE;        // muestra insuficiente: no se adapta
+  if (winRate >= 70) return Math.max(PISO_SCORE,  MIN_SCORE_STRUCTURE - 5);
+  if (winRate <  50) return Math.min(TECHO_SCORE, MIN_SCORE_STRUCTURE + 5);
+  return MIN_SCORE_STRUCTURE;
+}
+
 const CORR_GROUPS = [
   ['BTCUSDT'],
   ['ETHUSDT'],
@@ -147,7 +182,10 @@ export async function fetchCandles(symbol, interval, limit = 500) {
   for (const base of endpoints) {
     try {
       const url = `${base}?symbol=${symbol}&interval=${interval}&limit=${limit}`;
-      const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Server Daemon)' } });
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Server Daemon)' },
+        signal:  AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
       return data.map(k => ({
@@ -419,6 +457,9 @@ async function runCycle(config) {
   }
 
   STATE.isScanning = true;
+  // try/finally: si algo de aqui en adelante lanza o se cuelga, la bandera DEBE bajarse.
+  // Sin esto el escaner queda apagado para siempre y el panel sigue diciendo "Buscando".
+  try {
   STATE.scanCount++;
   STATE.lastScan = new Date().toISOString();
 
@@ -427,21 +468,13 @@ async function runCycle(config) {
   if (emergency.shouldStop) {
     console.log(`\n[EMERGENCY] SISTEMA PAUSADO:`);
     emergency.reasons.forEach(r => console.log(`   ❌ ${r.type}: ${r.message}`));
-    STATE.isScanning = false;
     return;
   }
 
   // ═══ UMBRAL ADAPTATIVO ═════════════════════════════════════════
   // Ajustar MIN_SCORE según win rate reciente
   const journalStats = getJournalStats();
-  let adaptiveMinScore = MIN_SCORE_STRUCTURE;
-  if (journalStats.totalTrades >= 10) {
-    if (journalStats.winRate >= 70) {
-      adaptiveMinScore = Math.max(80, MIN_SCORE_STRUCTURE - 5); // Más agresivo si gana
-    } else if (journalStats.winRate < 50) {
-      adaptiveMinScore = Math.min(95, MIN_SCORE_STRUCTURE + 5); // Más conservador si pierde
-    }
-  }
+  const adaptiveMinScore = umbralAdaptativo(journalStats.winRate, journalStats.totalTrades);
 
   console.log(`\n[SCAN #${STATE.scanCount}] Sesion: ${session.name} | Calidad>=${adaptiveMinScore}/100 | ML: ${STATE.ml.trained ? 'ON' : 'OFF'} | WinRate: ${journalStats.winRate || 0}%`);
 
@@ -660,14 +693,12 @@ async function runCycle(config) {
   const posCheck = canOpenPosition(3); // Máximo 3 posiciones abiertas
   if (!posCheck.canOpen) {
     console.log(`[SCAN #${STATE.scanCount}] Límite de posiciones alcanzado (${posCheck.openCount}/${posCheck.maxPositions}).`);
-    STATE.isScanning = false;
     return;
   }
 
   // ═══ BEST-OF-CYCLE: Solo la señal #1 ══════════════════════════
   if (candidates.length === 0) {
     console.log(`[SCAN #${STATE.scanCount}] Sin señales de calidad este ciclo.`);
-    STATE.isScanning = false;
     return;
   }
 
@@ -761,15 +792,29 @@ async function runCycle(config) {
     const cdKey = `${sym}-${direction}`;
     alertCooldown[cdKey] = Date.now();
     lastDirSent[sym] = { dir: direction, time: Date.now() };
+    guardarCooldown();
     activeThisCycle.add(sym);
 
     // Enviar a Telegram
     try {
       const msg = buildAlertMessage(sym, entryTF, sig);
-      await sendTelegram(config.telegram.token, config.telegram.chatId, msg);
-      console.log(`   ✅ [ENVIADO] ${sym} ${entryTF} ${direction} — Score: ${score}/100 (${quality})`);
+      const envio = await sendTelegram(config.telegram.token, config.telegram.chatId, msg);
+      if (envio?.ok) {
+        STATE.telegram.enviados++;
+        console.log(`   ✅ [ENVIADO] ${sym} ${entryTF} ${direction} — Score: ${score}/100 (${quality})`);
+      } else {
+        // La alerta es el UNICO producto de este sistema: si no llega, no se dice que llego.
+        STATE.telegram.fallidos++;
+        STATE.telegram.ultimoError = envio?.error || `HTTP ${envio?.status || '?'}`;
+        STATE.telegram.ultimoFallo = new Date().toISOString();
+        STATE.errors.push({ time: new Date().toISOString(), sym, error: `Telegram: ${STATE.telegram.ultimoError}` });
+        console.error(`   ❌ [NO ENVIADO] ${sym} ${entryTF} ${direction} — ${STATE.telegram.ultimoError}`);
+      }
     } catch (e) {
-      console.error(`   ❌ Error enviando ${sym}:`, e.message);
+      STATE.telegram.fallidos++;
+      STATE.telegram.ultimoError = e.message;
+      STATE.telegram.ultimoFallo = new Date().toISOString();
+      console.error(`   ❌ [NO ENVIADO] ${sym}:`, e.message);
     }
 
     // Guardar señal activa
@@ -795,7 +840,6 @@ async function runCycle(config) {
   await evaluatePending(fetchCandles).catch(() => {});
   await evaluateSimTrades(fetchCandles).catch(() => {});
 
-  STATE.isScanning = false;
   const structInfo = ` | Struct: ${STATE.structure.elite} elite, ${STATE.structure.strong} strong, ${STATE.structure.filtered} filtradas`;
   const agentInfo = STATE.agent.trained
     ? ` | Agent: ${STATE.agent.traded} traded, ${STATE.agent.skipped} skipped`
@@ -812,6 +856,10 @@ async function runCycle(config) {
       const qTablePath = join(DATA_DIR, 'agent-qtable.json');
       writeFileSync(qTablePath, JSON.stringify(exportQTable()), 'utf8');
     } catch {}
+  }
+
+  } finally {
+    STATE.isScanning = false;
   }
 }
 
@@ -846,9 +894,39 @@ export async function startScanner(config) {
     }
   });
 
-  runCycle(config);
-  setInterval(() => runCycle(config), 15 * 60 * 1000); // Cada 15 minutos (calidad > cantidad)
+  cargarCooldown();
+
+  const ciclo = () => runCycle(config).catch(e => {
+    STATE.errors.push({ time: new Date().toISOString(), error: e?.message || String(e) });
+    console.error('[SCAN] Error no atrapado:', e?.stack || e);
+  });
+  ciclo();
+  setInterval(ciclo, CICLO_MS); // Cada 15 minutos (calidad > cantidad)
 
   // Re-optimizar cada 6 horas
   setInterval(() => autoOptimize(config).catch(e => console.error('[OPT] Error:', e.message)), OPT_RETRAIN_MS);
+}
+
+// ── SALUD DEL ESCANER (para /ping) ───────────────────────────────
+// Antes /ping devolvia {ok:true} siempre: cualquier monitor externo veia verde
+// con el escaner muerto. Ahora compara el ultimo escaneo contra el intervalo.
+export function scannerHealth() {
+  const ultimo   = STATE.lastScan ? new Date(STATE.lastScan).getTime() : null;
+  const atrasoMs = ultimo ? Date.now() - ultimo : null;
+  const limiteMs = CICLO_MS * 2.5;  // dos ciclos y medio sin escanear = muerto
+  const vivo     = STATE.paused
+    ? true
+    : (STATE.daemonActive && ultimo !== null && atrasoMs < limiteMs);
+  return {
+    ok: vivo,
+    time: new Date().toISOString(),
+    daemonActive: STATE.daemonActive,
+    isScanning:   STATE.isScanning,
+    paused:       STATE.paused,
+    lastScan:     STATE.lastScan,
+    minutosDesdeUltimoEscaneo: atrasoMs === null ? null : Math.round(atrasoMs / 60000),
+    limiteMinutos: Math.round(limiteMs / 60000),
+    scanCount:    STATE.scanCount,
+    telegram:     STATE.telegram,
+  };
 }

@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js",
-    "test": "node --test engine/signals.test.js"
+    "test": "node --test engine/signals.test.js engine/fiabilidad.test.js"
   },
   "dependencies": {
     "cors": "^2.8.5",
