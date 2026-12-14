@@ -11,7 +11,7 @@ import { fileURLToPath } from 'url';
 import { LogisticClassifier } from './ml.js';
 import { kellyFraction, calcPositionSize, checkMaxDrawdown, generateRiskReport } from './risk.js';
 import { monteCarloSimulation, monteCarloReport, robustnessScore } from './monte.js';
-import { decidirSenal } from './decision.js';
+import { decidirSenal, UMBRAL_PRODUCCION } from './decision.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -57,7 +57,9 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
   // Antes: MIN_SCORE = 6.0 sobre la escala 0-11 de scoreSignal, un motor que NO es
   // el que manda las alertas. Ahora se exige lo mismo que en vivo: calidad
   // 'strong' (>=70/100) de structureScore, dentro de decidirSenal.
-  const UMBRAL_ESTRUCTURA = Number(process.env.UMBRAL || 70);
+  // Por defecto, EL MISMO umbral que produccion. Antes era 70 fijo aqui, asi que
+  // el backtest podia estar midiendo con una exigencia distinta a la del vivo.
+  const UMBRAL_ESTRUCTURA = Number(process.env.UMBRAL || UMBRAL_PRODUCCION);
   const WINDOW = 200;
   const ENTRY_OFFSET = 1;          // entrar en la apertura de la vela siguiente (antes 5 = 20 h de retraso en 4h)
   const SLIPPAGE = 0.001;

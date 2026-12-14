@@ -20,6 +20,11 @@ import { detectRegime } from './regime.js';
 
 export const CALIDAD_OPERABLE = ['strong', 'elite'];
 
+// EL umbral del sistema, en un solo sitio. p99 de la distribucion del score medida
+// solo en el tramo dentro de muestra; ver estudios/2026-12-14-rehacer-la-condicion.md.
+// Con 70 el sistema cruzaba el umbral 7 veces en 6314 barras. Para revertir: 70.
+export const UMBRAL_PRODUCCION = 60;
+
 /**
  * @param {object}  p
  * @param {object}  p.velasPorTF    { '1d': [...], '4h': [...] } — al menos dos marcos, >=50 velas
@@ -28,7 +33,7 @@ export const CALIDAD_OPERABLE = ['strong', 'elite'];
  * @param {number=} p.precioEntrada precio a usar como entrada; por defecto el ultimo cierre
  * @returns {{ok:boolean, motivo:string, ...}}
  */
-export function decidirSenal({ velasPorTF, sym, umbralMin, precioEntrada = null, scoreMinimo = 70 }) {
+export function decidirSenal({ velasPorTF, sym, umbralMin, precioEntrada = null, scoreMinimo = UMBRAL_PRODUCCION }) {
   const marcos = Object.keys(velasPorTF || {});
   if (marcos.length < 2) return { ok: false, motivo: 'menos_de_dos_marcos' };
 

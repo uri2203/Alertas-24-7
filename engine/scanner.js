@@ -11,7 +11,7 @@ import { extractFeatures, LogisticClassifier } from './ml.js';
 import { calcPositionSize, kellyFraction } from './risk.js';
 import { geneticOptimize } from './optimizer.js';
 import { agentPredict, trainFromHistory, trainOnWinners, trainOnNews, getAgentStats, exportQTable, importQTable, liveLearn, getAgentLiveStatus } from './agent.js';
-import { decidirSenal } from './decision.js';
+import { decidirSenal, UMBRAL_PRODUCCION } from './decision.js';
 import { checkSpread, checkTimeFilter, checkInvalidation, getDynamicMinScore } from './structure.js';
 import { analyzeCorrelation } from './correlation.js';
 import { canOpenPosition, managePosition, getPositionStats } from './position.js';
@@ -83,7 +83,7 @@ const MIN_QUALITY = 'strong';  // 'elite' (85+) o 'strong' (70+)
 // 7-8 operaciones por par en 8 meses, que ya es medible, y es el unico umbral
 // probado que aguanta quitarle el mejor par (+28,22%) y el segundo (+13,74%).
 // Para volver atras: poner 70 aqui. Nada mas depende de este valor.
-const MIN_SCORE_STRUCTURE = 60;
+const MIN_SCORE_STRUCTURE = UMBRAL_PRODUCCION;   // la fuente de verdad esta en decision.js
 const BEST_OF_CYCLE = false;   // Enviar hasta 3 señales por escaneo
 
 // ── ML CLASSIFIER GLOBAL ─────────────────────────────────────────
