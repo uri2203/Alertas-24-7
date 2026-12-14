@@ -171,6 +171,10 @@ function registerSent(sym, dir) {
 }
 
 // ── FETCH CANDLES ────────────────────────────────────────────────
+// Precio del momento tomado de la vela en curso antes de descartarla, para no
+// tener que pedir el precio aparte ni usar un cierre de hace horas.
+export const PRECIO_EN_VIVO = {};
+
 export async function fetchCandles(symbol, interval, limit = 500) {
   const endpoints = [
     'https://data-api.binance.vision/api/v3/klines',
@@ -188,10 +192,21 @@ export async function fetchCandles(symbol, interval, limit = 500) {
       });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      return data.map(k => ({
+      // La ULTIMA vela que devuelve Binance esta EN CURSO (k[6] = cierre previsto).
+      // Operar sobre ella hacia que el score cambiara mientras la barra se formaba
+      // (repinte) y que el backtest, que itera sobre barras cerradas, midiera un
+      // sistema distinto al que opera. Se devuelven solo barras cerradas.
+      const ahora = Date.now();
+      const todas = data.map(k => ({
         time: +k[0] / 1000,
         open: +k[1], high: +k[2], low: +k[3], close: +k[4], vol: +k[5],
+        cierrePrevisto: +k[6],
       }));
+      const enCurso = todas.filter(v => v.cierrePrevisto > ahora);
+      if (enCurso.length) PRECIO_EN_VIVO[symbol] = enCurso[enCurso.length - 1].close;
+      return todas
+        .filter(v => v.cierrePrevisto <= ahora)
+        .map(({ cierrePrevisto, ...v }) => v);
     } catch (e) { lastError = e; }
   }
   throw lastError;
@@ -495,7 +510,7 @@ async function runCycle(config) {
         if (candles && candles.length >= 50) {
           candlesByTF[tf] = candles;
           if (tf === '1h' || tf === config.tfs[0]) {
-            STATE.prices[sym] = candles[candles.length - 1].close;
+            STATE.prices[sym] = PRECIO_EN_VIVO[sym] ?? candles[candles.length - 1].close;
           }
         }
         await new Promise(r => setTimeout(r, 200));
@@ -525,7 +540,7 @@ async function runCycle(config) {
       const multiTF = analyzeMultiTF(candlesByTF);
       if (!multiTF || multiTF.percentage < dynamicScore.minScore) {
         if (multiTF) {
-          STATE.structure[multiTF.quality]++;
+          if (multiTF.quality in STATE.structure) STATE.structure[multiTF.quality]++;
           if (multiTF.percentage < dynamicScore.minScore) STATE.structure.filtered++;
         }
         continue;
@@ -539,13 +554,13 @@ async function runCycle(config) {
 
       // Solo calidad 'strong' o 'elite'
       if (structResult.quality !== 'strong' && structResult.quality !== 'elite') {
-        STATE.structure[structResult.quality]++;
+        if (structResult.quality in STATE.structure) STATE.structure[structResult.quality]++;
         STATE.structure.filtered++;
         console.log(`   [STRUCT] ${sym} ${structResult.quality} (${structResult.score}/100) — filtrado`);
         continue;
       }
 
-      STATE.structure[structResult.quality]++;
+      if (structResult.quality in STATE.structure) STATE.structure[structResult.quality]++;
 
       // ═══ FILTRO 4: INVALIDATION CHECK ═════════════════════════
       // Verificar que el precio no ya pasó la zona de entrada

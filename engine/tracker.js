@@ -30,7 +30,7 @@ function readSignals() {
 
 function writeSignals(signals) {
   try {
-    writeFileSync(DATA_FILE, JSON.stringify(signals, null, 2), 'utf8');
+    writeFileSync(DATA_FILE, JSON.stringify(signals), 'utf8');
   } catch (e) {
     console.error(`[TRACKER] Error escribiendo ${DATA_FILE}: ${e.message}`);
   }
@@ -65,7 +65,7 @@ export async function trackSignal(sym, tf, sig, isDivergence = false, extra = {}
     evaluated:    false,
     journalId:    extra.journalId || null,
     newsScore:    extra.newsScore || 0,
-    candles:      extra.candles || null,
+    candles:      extra.candles ? extra.candles.slice(-250) : null,  // liveLearn pide >=200; 500 inflaba el archivo
   };
 
   signals.unshift(record);
@@ -75,6 +75,29 @@ export async function trackSignal(sym, tf, sig, isDivergence = false, extra = {}
 }
 
 // ── EVALUAR RESULTADOS PENDIENTES ─────────────────────────────────
+// ANTES: una señal era WIN si el precio estaba un centavo arriba de la entrada
+// al corte de 1h/4h/24h, ignorando por completo el stop y el objetivo. Si el stop
+// saltaba a las 3 horas y el precio luego se recuperaba, contaba WIN. Ese numero
+// alimentaba el umbral adaptativo y la recompensa del agente, asi que el sistema
+// aprendia de una etiqueta que no era dinero.
+// AHORA: se recorre el camino real desde la entrada (velas de 5m) y se cierra en
+// el stop o en el objetivo, lo que ocurra primero. Si ambos caen en la misma vela
+// se asume el stop (criterio conservador, el mismo del backtester).
+const HORIZONTE_MS = 24 * 60 * 60 * 1000;
+
+export function recorrerCamino(rec, velas) {
+  const esLargo = rec.signal === 'LONG';
+  const sl = rec.sl, t1 = rec.t1;
+  if (!sl && !t1) return null;              // registro viejo sin niveles
+  for (const c of velas) {
+    const tocaSL = sl && (esLargo ? c.low  <= sl : c.high >= sl);
+    const tocaTP = t1 && (esLargo ? c.high >= t1 : c.low  <= t1);
+    if (tocaSL) return { precio: sl, motivo: 'SL',  time: c.time };
+    if (tocaTP) return { precio: t1, motivo: 'TP1', time: c.time };
+  }
+  return null;                               // sigue abierta
+}
+
 export async function evaluatePending(fetchCandlesFn) {
   const signals = readSignals();
   if (!signals.length) return;
@@ -84,22 +107,58 @@ export async function evaluatePending(fetchCandlesFn) {
 
   for (const rec of signals) {
     if (rec.evaluated) continue;
-    const elapsed = now - new Date(rec.sentAt).getTime();
+    const inicio  = new Date(rec.sentAt).getTime();
+    const elapsed = now - inicio;
 
-    let currentPrice = null;
+    // Camino desde la entrada: 300 velas de 5m cubren 25 h.
+    let velas = [];
     try {
-      const candles = await fetchCandlesFn(rec.sym, '1m', 2);
-      currentPrice  = candles?.[candles.length - 1]?.close || null;
-    } catch (_) {}
-    if (!currentPrice) continue;
+      const todas = await fetchCandlesFn(rec.sym, '5m', 300);
+      velas = (todas || []).filter(c => c.time * 1000 >= inicio);
+    } catch (_) { continue; }
+    if (!velas.length) continue;
 
-    const isLong     = rec.signal === 'LONG';
-    const calcResult = (ref, cur) =>
-      (!ref || !cur) ? null : (isLong ? cur > ref : cur < ref) ? 'WIN' : 'LOSS';
+    let salida = recorrerCamino(rec, velas);
+    let metodo = salida ? 'niveles' : null;
 
-    if (!rec.result1h  && elapsed >= 1  * 60 * 60 * 1000) { rec.price1h  = currentPrice; rec.result1h  = calcResult(rec.entryPrice, currentPrice); modified = true; triggerLiveLearn(rec, '1h'); }
-    if (!rec.result4h  && elapsed >= 4  * 60 * 60 * 1000) { rec.price4h  = currentPrice; rec.result4h  = calcResult(rec.entryPrice, currentPrice); modified = true; triggerLiveLearn(rec, '4h'); }
-    if (!rec.result24h && elapsed >= 24 * 60 * 60 * 1000) { rec.price24h = currentPrice; rec.result24h = calcResult(rec.entryPrice, currentPrice); rec.evaluated = true; modified = true; triggerLiveLearn(rec, '24h'); }
+    // Ni stop ni objetivo en 24 h: se cierra a mercado y se dice que fue por tiempo.
+    if (!salida && elapsed >= HORIZONTE_MS) {
+      const ultima = velas[velas.length - 1];
+      salida = { precio: ultima.close, motivo: 'TIEMPO', time: ultima.time };
+      metodo = rec.sl || rec.t1 ? 'tiempo' : 'sin_niveles';
+    }
+    if (!salida) continue;                   // sigue abierta: nada que registrar aun
+
+    const ref = rec.entryPrice || rec.entry;
+    if (!ref) continue;
+    const pnl = (salida.precio - ref) / ref * (rec.signal === 'LONG' ? 1 : -1);
+    const resultado = pnl > 0 ? 'WIN' : 'LOSS';
+    const horas = (salida.time * 1000 - inicio) / 3600000;
+
+    rec.exitPrice  = salida.precio;
+    rec.exitReason = salida.motivo;
+    rec.pnlPct     = +(pnl * 100).toFixed(3);
+    rec.metodo     = metodo;
+    rec.horasHastaSalida = +horas.toFixed(2);
+
+    // Marcas por horizonte: solo se rellenan si la salida real cae dentro.
+    if (horas <= 1) { rec.price1h = salida.precio; rec.result1h = resultado; }
+    if (horas <= 4) { rec.price4h = salida.precio; rec.result4h = resultado; }
+    rec.price24h  = salida.precio;
+    rec.result24h = resultado;
+
+    // UNA sola evaluacion por operacion: antes se llamaba a closeTrade() y a
+    // liveLearn() tres veces (1h, 4h y 24h) sobre el mismo registro, sobrescribiendo
+    // el resultado y entrenando la Q-table tres veces con recompensas distintas.
+    rec.evaluated = true;
+    cerrarUnaVez(rec, pnl, resultado);
+
+    // Las velas solo hacian falta hasta este momento: liberarlas evita que
+    // tracker.json crezca a decenas de MB releidos en cada ciclo.
+    delete rec.candles;
+
+    modified = true;
+    console.log(`[TRACKER] ${rec.sym} ${rec.signal} → ${resultado} por ${salida.motivo} (${rec.pnlPct}% en ${rec.horasHastaSalida}h)`);
   }
 
   if (modified) {
@@ -108,32 +167,25 @@ export async function evaluatePending(fetchCandlesFn) {
   }
 }
 
-// ── LIVE LEARNING + JOURNAL HOOK ────────────────────────────────
-function triggerLiveLearn(rec, timeframe) {
-  const result = rec[`result${timeframe}`];
-  if (!result) return;
-
-  const pnl = rec.entryPrice ? ((rec[`price${timeframe}`] - rec.entryPrice) / rec.entryPrice * (rec.signal === 'LONG' ? 1 : -1)) : 0;
-
-  // Live Learning: actualizar Q-table con resultado real
+// ── CIERRE UNICO: APRENDIZAJE + DIARIO ──────────────────────────
+function cerrarUnaVez(rec, pnl, resultado) {
   try {
     liveLearn({
-      candles: rec.candles || [],
-      direction: rec.signal,
+      candles:    rec.candles || [],
+      direction:  rec.signal,
       entryPrice: rec.entryPrice,
-      exitPrice: rec[`price${timeframe}`],
-      result,
-      newsScore: rec.newsScore || 0,
+      exitPrice:  rec.exitPrice,
+      result:     resultado,
+      newsScore:  rec.newsScore || 0,
     });
   } catch (_) {}
 
-  // Trade Journal: cerrar trade con resultado
   try {
     if (rec.journalId) {
       closeTrade(rec.journalId, {
-        exitPrice: rec[`price${timeframe}`],
-        exitTime: new Date().toISOString(),
-        exitReason: `evaluated_${timeframe}`,
+        exitPrice:  rec.exitPrice,
+        exitTime:   new Date().toISOString(),
+        exitReason: rec.exitReason,
       });
     }
   } catch (_) {}
@@ -167,7 +219,7 @@ export function getStats() {
     byTF[s.tf].push(s);
 
     // Por rango de score
-    const scoreBucket = s.score >= 9 ? '9-11' : s.score >= 7.5 ? '7.5-9' : '7-7.5';
+    const scoreBucket = s.score >= 85 ? '85-100' : s.score >= 75 ? '75-85' : s.score >= 70 ? '70-75' : '<70';
     if (!byScore[scoreBucket]) byScore[scoreBucket] = [];
     byScore[scoreBucket].push(s);
 

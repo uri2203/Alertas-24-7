@@ -132,6 +132,9 @@ export function analyzeMultiTF(candlesByTF) {
     score,
     maxScore,
     percentage: Math.round((score / maxScore) * 100),
+    // Faltaba: el escaner hacia STATE.structure[multiTF.quality]++ y, al no existir
+    // esta clave, creaba STATE.structure.undefined = NaN y corrompia los contadores.
+    quality: score >= 85 ? 'elite' : score >= 70 ? 'strong' : score >= 50 ? 'moderate' : 'weak',
     analysis,
     availableTFs,
   };

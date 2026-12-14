@@ -20,19 +20,28 @@ async function fetchCandles(symbol, interval, limit = 500) {
     'https://api1.binance.com/api/v3/klines',
     'https://api2.binance.com/api/v3/klines',
   ];
+  let ultimoError;
   for (const base of endpoints) {
     try {
       const url = `${base}?symbol=${symbol}&interval=${interval}&limit=${limit}`;
-      const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 Backtester' } });
+      const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 Backtester' }, signal: AbortSignal.timeout(15000) });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
+      // La ULTIMA vela que devuelve Binance esta EN CURSO (k[6] = cierre previsto).
+      // El backtest itera sobre barras cerradas; en vivo se operaba sobre la barra a
+      // medio formar, asi que median sistemas distintos. Aqui solo barras cerradas.
+      const ahora = Date.now();
       return data.map(k => ({
         time: +k[0] / 1000,
         open: +k[1], high: +k[2], low: +k[3], close: +k[4], vol: +k[5],
-      }));
-    } catch (e) { continue; }
+        cierrePrevisto: +k[6],
+      })).filter(v => v.cierrePrevisto <= ahora)
+        .map(({ cierrePrevisto, ...v }) => v);
+    } catch (e) { ultimoError = e; }
   }
-  throw new Error('No se pudieron obtener velas de Binance');
+  // Antes decia solo "No se pudieron obtener velas": con eso es imposible distinguir
+  // un fallo de red de un bug del codigo.
+  throw new Error(`No se pudieron obtener velas de Binance (${symbol} ${interval}): ${ultimoError?.message || 'sin detalle'}`);
 }
 
 // ── FETCH MAYOR CANDLES ────────────────────────────────────────
@@ -65,9 +74,15 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
 
   const MIN_SCORE = 6.0;
   const WINDOW = 200;
-  const ENTRY_OFFSET = 5;
+  const ENTRY_OFFSET = 1;          // entrar en la apertura de la vela siguiente (antes 5 = 20 h de retraso en 4h)
   const SLIPPAGE = 0.001;
   const CAPITAL = 10000;
+  // Comision taker de contado ida y vuelta (tarifa publica 0,1% por lado).
+  // Sin esto, TODA cifra del backtest era bruta y por tanto inservible para decidir.
+  const COSTO_IDA_VUELTA = 0.002;
+  // Division dentro/fuera de muestra: sin ella, optimizar sobre la misma ventana
+  // que se evalua produce resultados que no se repiten en vivo.
+  const corteMuestra = allCandles[Math.floor(allCandles.length * 0.7)].time;
 
   const trades = [];
   let openTrade = null;
@@ -76,8 +91,10 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
   let mlClassifier = new LogisticClassifier();
   let mlTrained = false;
 
-  // Pre-entrenar ML con los primeros 200 trades simulados
-  console.log(`🧠 Entrenando clasificador ML...`);
+  // AVISO: aqui no hay entrenamiento. El comentario original prometia
+  // "pre-entrenar ML con los primeros 200 trades" y debajo no habia codigo,
+  // asi que mlTrained se queda en false y scoreSignal recibe siempre null.
+  console.log(`🧠 ML: sin entrenar (no implementado) — las señales no se filtran por ML`);
 
   const maxEvalCandles = Math.max(...evalHours) + 5;
   const loopEnd = Math.min(allCandles.length - maxEvalCandles, allCandles.length - 1);
@@ -85,6 +102,8 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
   console.log(`🔄 Simulando señales con ML+Risk+Regime (MIN_SCORE=${MIN_SCORE})...\n`);
 
   let signalsFound = 0;
+  let erroresVela = 0;
+  let primerError = null;
   let mlFiltered = 0;
   let regimeBlocked = 0;
   let regimeStats = { trending: 0, ranging: 0, volatile: 0 };
@@ -105,6 +124,10 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
           openTrade.exitTime = currentCandle.time;
           openTrade.pnl = (openTrade.trailingStop - openTrade.entryPrice) / openTrade.entryPrice;
           openTrade.exitReason = 'TRAILING';
+          openTrade.pnl -= COSTO_IDA_VUELTA;  // comision ida y vuelta
+          // El resultado lo decide el dinero, no el tipo de salida: las salidas por
+          // trailing stop estaban marcadas WIN aunque cerraran por debajo de la entrada.
+          openTrade.result = openTrade.pnl > 0 ? 'WIN' : 'LOSS';
           trades.push(openTrade);
           equity *= (1 + openTrade.pnl);
           peakEquity = Math.max(peakEquity, equity);
@@ -117,6 +140,10 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
           openTrade.exitTime = currentCandle.time;
           openTrade.pnl = (openTrade.entryPrice - openTrade.trailingStop) / openTrade.entryPrice;
           openTrade.exitReason = 'TRAILING';
+          openTrade.pnl -= COSTO_IDA_VUELTA;  // comision ida y vuelta
+          // El resultado lo decide el dinero, no el tipo de salida: las salidas por
+          // trailing stop estaban marcadas WIN aunque cerraran por debajo de la entrada.
+          openTrade.result = openTrade.pnl > 0 ? 'WIN' : 'LOSS';
           trades.push(openTrade);
           equity *= (1 + openTrade.pnl);
           peakEquity = Math.max(peakEquity, equity);
@@ -133,6 +160,10 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
           openTrade.exitTime = currentCandle.time;
           openTrade.pnl = (openTrade.sl - openTrade.entryPrice) / openTrade.entryPrice;
           openTrade.exitReason = 'SL';
+          openTrade.pnl -= COSTO_IDA_VUELTA;  // comision ida y vuelta
+          // El resultado lo decide el dinero, no el tipo de salida: las salidas por
+          // trailing stop estaban marcadas WIN aunque cerraran por debajo de la entrada.
+          openTrade.result = openTrade.pnl > 0 ? 'WIN' : 'LOSS';
           trades.push(openTrade);
           equity *= (1 + openTrade.pnl);
           peakEquity = Math.max(peakEquity, equity);
@@ -145,6 +176,10 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
           openTrade.exitTime = currentCandle.time;
           openTrade.pnl = (openTrade.t1 - openTrade.entryPrice) / openTrade.entryPrice;
           openTrade.exitReason = 'TP1';
+          openTrade.pnl -= COSTO_IDA_VUELTA;  // comision ida y vuelta
+          // El resultado lo decide el dinero, no el tipo de salida: las salidas por
+          // trailing stop estaban marcadas WIN aunque cerraran por debajo de la entrada.
+          openTrade.result = openTrade.pnl > 0 ? 'WIN' : 'LOSS';
           trades.push(openTrade);
           equity *= (1 + openTrade.pnl);
           peakEquity = Math.max(peakEquity, equity);
@@ -158,6 +193,10 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
           openTrade.exitTime = currentCandle.time;
           openTrade.pnl = (openTrade.entryPrice - openTrade.sl) / openTrade.entryPrice;
           openTrade.exitReason = 'SL';
+          openTrade.pnl -= COSTO_IDA_VUELTA;  // comision ida y vuelta
+          // El resultado lo decide el dinero, no el tipo de salida: las salidas por
+          // trailing stop estaban marcadas WIN aunque cerraran por debajo de la entrada.
+          openTrade.result = openTrade.pnl > 0 ? 'WIN' : 'LOSS';
           trades.push(openTrade);
           equity *= (1 + openTrade.pnl);
           peakEquity = Math.max(peakEquity, equity);
@@ -170,6 +209,10 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
           openTrade.exitTime = currentCandle.time;
           openTrade.pnl = (openTrade.entryPrice - openTrade.t1) / openTrade.entryPrice;
           openTrade.exitReason = 'TP1';
+          openTrade.pnl -= COSTO_IDA_VUELTA;  // comision ida y vuelta
+          // El resultado lo decide el dinero, no el tipo de salida: las salidas por
+          // trailing stop estaban marcadas WIN aunque cerraran por debajo de la entrada.
+          openTrade.result = openTrade.pnl > 0 ? 'WIN' : 'LOSS';
           trades.push(openTrade);
           equity *= (1 + openTrade.pnl);
           peakEquity = Math.max(peakEquity, equity);
@@ -205,6 +248,10 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
         openTrade.pnl = pnl;
         openTrade.result = pnl > 0 ? 'WIN' : 'LOSS';
         openTrade.exitReason = 'TIMEOUT';
+        openTrade.pnl -= COSTO_IDA_VUELTA;  // comision ida y vuelta
+          // El resultado lo decide el dinero, no el tipo de salida: las salidas por
+          // trailing stop estaban marcadas WIN aunque cerraran por debajo de la entrada.
+          openTrade.result = openTrade.pnl > 0 ? 'WIN' : 'LOSS';
         trades.push(openTrade);
         equity *= (1 + pnl);
         peakEquity = Math.max(peakEquity, equity);
@@ -255,8 +302,8 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
 
         // ── DYNAMIC SL/TP WITH RISK MANAGEMENT ────────────────
         let sl, t1, t2;
-        const riskSL = calcDynamicSL(entryPrice, sig.signal, atr, sig.fib, regime?.regime);
-        const riskTP = calcDynamicTP(entryPrice, riskSL || (sig.signal === 'LONG' ? entryPrice - atr * 2 : entryPrice + atr * 2), sig.signal, sig.fib, regime?.regime);
+        const riskSL = calcDynamicSL(entryPrice, sig.signal, atr, sig.fib, sig.regime?.regime);
+        const riskTP = calcDynamicTP(entryPrice, riskSL || (sig.signal === 'LONG' ? entryPrice - atr * 2 : entryPrice + atr * 2), sig.signal, sig.fib, sig.regime?.regime);
 
         sl = riskSL || sig.sl || (sig.signal === 'LONG' ? entryPrice - atr * 2 : entryPrice + atr * 2);
         t1 = riskTP?.t1 || sig.t1 || (sig.signal === 'LONG' ? entryPrice + atr * 2 : entryPrice - atr * 2);
@@ -269,10 +316,11 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
         const avgWin = wins.length ? wins.reduce((a, t) => a + (t.pnl || 0), 0) / wins.length : 0.01;
         const avgLoss = losses.length ? Math.abs(losses.reduce((a, t) => a + (t.pnl || 0), 0) / losses.length) : 0.01;
         const kelly = kellyFraction(wr, avgWin, avgLoss);
-        const posSize = calcPositionSize(equity, kelly, sig.mlConfidence, regime?.regime);
+        const posSize = calcPositionSize(equity, kelly, sig.mlConfidence, sig.regime?.regime);
 
         openTrade = {
           sym: symbol, tf,
+          muestra: entryCandle.time <= corteMuestra ? 'dentro' : 'fuera',
           signal: sig.signal,
           score: sig.score,
           entryPrice, sl, t1, t2,
@@ -280,7 +328,7 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
           atr,
           divergence: sig.divergence,
           rules: sig.rules,
-          regime: regime?.regime || 'unknown',
+          regime: sig.regime?.regime || 'unknown',
           mlConfidence: sig.mlConfidence || null,
           kellyPct: posSize.riskPct,
           riskAmount: posSize.riskAmount,
@@ -290,7 +338,12 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
         };
       }
     }
-    } catch (e) { /* skip candle on error */ }
+    } catch (e) {
+      // Antes era un catch vacio: se tragaba el ReferenceError de 'regime' y el
+      // backtester reportaba "0 trades" como si no hubiera oportunidades.
+      erroresVela++;
+      if (!primerError) primerError = `${e.name}: ${e.message}`;
+    }
   }
 
   // Cerrar trade abierto al final
@@ -303,6 +356,10 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
     openTrade.pnl = pnl;
     openTrade.result = pnl > 0 ? 'WIN' : 'LOSS';
     openTrade.exitReason = 'END';
+    openTrade.pnl -= COSTO_IDA_VUELTA;  // comision ida y vuelta
+          // El resultado lo decide el dinero, no el tipo de salida: las salidas por
+          // trailing stop estaban marcadas WIN aunque cerraran por debajo de la entrada.
+          openTrade.result = openTrade.pnl > 0 ? 'WIN' : 'LOSS';
     trades.push(openTrade);
   }
 
@@ -311,6 +368,23 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
   console.log(`   ML filtradas: ${mlFiltered}`);
   console.log(`   Regime bloqueadas: ${regimeBlocked}`);
   console.log(`   Trades ejecutados: ${trades.length}`);
+  if (erroresVela) {
+    console.log(`   ⚠️  Velas con error: ${erroresVela} — primero: ${primerError}`);
+  }
+
+  const dentro = trades.filter(t => t.muestra === 'dentro');
+  const fuera  = trades.filter(t => t.muestra === 'fuera');
+  const resumen = (arr) => {
+    if (!arr.length) return 'sin operaciones';
+    const g = arr.filter(t => t.result === 'WIN').length;
+    const neto = arr.reduce((a, t) => a + (t.pnl || 0), 0);
+    return `${arr.length} ops, ${Math.round(g / arr.length * 100)}% aciertos, neto ${(neto * 100).toFixed(2)}%`;
+  };
+  console.log(`
+⚖️  Muestra (costos ya descontados, ${(COSTO_IDA_VUELTA * 100).toFixed(1)}% ida y vuelta):`);
+  console.log(`   Dentro de muestra (70% inicial): ${resumen(dentro)}`);
+  console.log(`   FUERA de muestra  (30% final)  : ${resumen(fuera)}`);
+  console.log(`   → solo la segunda linea dice algo sobre el futuro.`);
 
   return trades;
 }
@@ -463,8 +537,14 @@ try {
   console.log(`\n🎰 Ejecutando Monte Carlo (10,000 iteraciones)...`);
   const mc = monteCarloSimulation(trades, { iterations: 10000, capital: 10000 });
   const robustness = robustnessScore(mc);
-  console.log(`✅ Monte Carlo completado — Robustez: ${robustness}/100\n`);
-
+  const MIN_OPS_MC = 30;
+  if (trades.length < MIN_OPS_MC) {
+    console.log(`⚠️  Monte Carlo: ${trades.length} operaciones (<${MIN_OPS_MC}) — muestra insuficiente, la robustez NO es interpretable
+`);
+  } else {
+    console.log(`✅ Monte Carlo completado — Robustez: ${robustness}/100
+`);
+  }
   // ── RISK REPORT ─────────────────────────────────────────────
   const riskReport = generateRiskReport(trades, 10000);
 
@@ -515,7 +595,12 @@ try {
     console.log(`\n  ML Stats: ${metrics.mlStats.totalMLTrades} trades, avg confidence ${metrics.mlStats.avgConfidence}%`);
   }
 
-  console.log(`\n  🎰 Monte Carlo: Robustez ${robustness}/100`);
+  if (trades.length < 30) {
+    console.log(`
+  ⚠️  Monte Carlo: ${trades.length} ops (<30), robustez NO interpretable`);
+  } else {
+    console.log(`\n  🎰 Monte Carlo: Robustez ${robustness}/100`);
+  }
   if (mc) {
     console.log(`     Prob. Loss: ${mc.probabilityOfLoss}% | Prob. Ruin: ${mc.probabilityOfRuin}%`);
     console.log(`     Worst DD: ${mc.worstDrawdown}% | Median Return: ${mc.medianReturn}%`);
