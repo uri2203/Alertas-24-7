@@ -5,10 +5,16 @@
 
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { join } from 'path';
+// La misma funcion que usa el tracker para decidir el resultado: una sola.
+import { recorrerCamino } from './tracker.js';
 
-const DATA_DIR  = join(process.cwd(), 'data');
+// SIM_DATA_DIR permite apuntar a otra carpeta: sin eso, las pruebas escribirian
+// sobre la cuenta de papel de verdad.
+const DATA_DIR  = process.env.SIM_DATA_DIR || join(process.cwd(), 'data');
 const ACCOUNT_FILE = join(DATA_DIR, 'sim-account.json');
 const TRADES_FILE  = join(DATA_DIR, 'sim-trades.json');
+// Tarifa publica de contado por lado (taker).
+const COMISION_POR_LADO = 0.001;
 
 if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
 
@@ -61,17 +67,22 @@ function saveTrades() {
 export function openSimTrade({ sym, tf, direction, entryPrice, score, quality, reasons, agentConfidence, newsScore, regime, stopLoss, takeProfit, riskReward }) {
   const id = `SIM-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
 
-  // Position sizing: 2% risk per trade
+  // Position sizing: 2% de riesgo por operacion.
+  // ANTES: Math.floor(riskAmount / slDistance) en unidades ENTERAS. Con BTC a
+  // 46.000 y el stop a 1.043 eso es floor(200/1043) = 0: tamaño CERO, pnl siempre
+  // 0 y BREAKEVEN en TODAS las operaciones de BTC. En ETH daba 2 unidades, que
+  // arriesgan 140 en vez de 200 (30% de error). Las criptomonedas se operan en
+  // fracciones: el redondeo a entero no tenia sentido.
   const riskPct = 0.02;
   const riskAmount = account.balance * riskPct;
   const slDistance = Math.abs(entryPrice - (stopLoss || entryPrice * (direction === 'LONG' ? 0.97 : 1.03)));
-  const positionSize = slDistance > 0 ? Math.floor(riskAmount / slDistance) : 1;
+  if (!(slDistance > 0) || !(entryPrice > 0)) return null;
+  const positionSize = +(riskAmount / slDistance).toFixed(8);
   const notional = positionSize * entryPrice;
 
-  // No abrir si no hay suficiente balance
-  if (notional > account.balance * 0.95) {
-    return null;
-  }
+  // No abrir si el tamaño es ridiculo o no cabe en el balance.
+  if (!(notional > 1)) return null;
+  if (notional > account.balance * 0.95) return null;
 
   const trade = {
     id,
@@ -122,20 +133,26 @@ export function closeSimTrade(tradeId, { exitPrice, exitReason = 'signal' }) {
   trade.exitTime = new Date().toISOString();
   trade.exitReason = exitReason;
 
-  // Calcular P&L
-  if (trade.direction === 'LONG') {
-    trade.pnl = (exitPrice - trade.entryPrice) * trade.positionSize;
-    trade.pnlPct = ((exitPrice - trade.entryPrice) / trade.entryPrice * 100);
-  } else {
-    trade.pnl = (trade.entryPrice - exitPrice) * trade.positionSize;
-    trade.pnlPct = ((trade.entryPrice - exitPrice) / trade.entryPrice * 100);
-  }
-  trade.pnl = +trade.pnl.toFixed(2);
-  trade.pnlPct = +trade.pnlPct.toFixed(2);
+  // P&L BRUTO
+  const bruto = trade.direction === 'LONG'
+    ? (exitPrice - trade.entryPrice) * trade.positionSize
+    : (trade.entryPrice - exitPrice) * trade.positionSize;
 
-  // Resultado
-  if (trade.pnl > 0.5) trade.result = 'WIN';
-  else if (trade.pnl < -0.5) trade.result = 'LOSS';
+  // COSTOS: 0,1% por lado sobre el nocional de cada extremo. Sin esto el papel
+  // daria cifras brutas, que no sirven para decidir nada.
+  const comisionEntrada = trade.notional * COMISION_POR_LADO;
+  const comisionSalida  = Math.abs(exitPrice * trade.positionSize) * COMISION_POR_LADO;
+  trade.costos   = +(comisionEntrada + comisionSalida).toFixed(2);
+  trade.pnlBruto = +bruto.toFixed(2);
+
+  trade.pnl    = +(bruto - trade.costos).toFixed(2);
+  trade.pnlPct = trade.notional > 0 ? +((trade.pnl / trade.notional) * 100).toFixed(3) : 0;
+
+  // El resultado lo decide el dinero NETO, con un umbral de empate proporcional
+  // al tamaño en vez de medio dolar fijo.
+  const umbralEmpate = Math.max(0.01, trade.notional * 0.0002);
+  if (trade.pnl > umbralEmpate) trade.result = 'WIN';
+  else if (trade.pnl < -umbralEmpate) trade.result = 'LOSS';
   else trade.result = 'BREAKEVEN';
 
   // Grade
@@ -172,42 +189,38 @@ export async function evaluateSimTrades(fetchCandlesFn) {
 
   for (const trade of openTrades) {
     try {
-      const candles = await fetchCandlesFn(trade.sym, '1m', 2);
-      const currentPrice = candles?.[candles.length - 1]?.close;
-      if (!currentPrice) continue;
+      // ANTES: se miraba SOLO el precio del momento, con 2 velas de 1m, una vez
+      // por ciclo de 15 min. Se veian 2 minutos de cada 15: si el stop se tocaba
+      // y el precio se recuperaba, no quedaba registrado. Y como el stop esta mas
+      // cerca que el objetivo (R:R 2,5), ese punto ciego inflaba los resultados,
+      // igual que el fallo que tenia el tracker.
+      // AHORA: se recorre el camino real desde la entrada con velas de 5m y se
+      // cierra en lo que se toque primero (empate en la misma vela = stop).
+      const inicio = new Date(trade.entryTime).getTime();
+      const todas  = await fetchCandlesFn(trade.sym, '5m', 300);
+      const camino = (todas || []).filter(c => c.time * 1000 >= inicio);
+      if (!camino.length) continue;
 
-      const now = Date.now();
-      const entryTime = new Date(trade.entryTime).getTime();
-      const elapsed = now - entryTime;
+      const salida = recorrerCamino(
+        { signal: trade.direction, sl: trade.stopLoss, t1: trade.takeProfit },
+        camino,
+      );
 
-      // Cierre por SL/TP
-      if (trade.direction === 'LONG') {
-        if (trade.stopLoss && currentPrice <= trade.stopLoss) {
-          closeSimTrade(trade.id, { exitPrice: trade.stopLoss, exitReason: 'stop_loss' });
-          closedCount++;
-          continue;
-        }
-        if (trade.takeProfit && currentPrice >= trade.takeProfit) {
-          closeSimTrade(trade.id, { exitPrice: trade.takeProfit, exitReason: 'take_profit' });
-          closedCount++;
-          continue;
-        }
-      } else {
-        if (trade.stopLoss && currentPrice >= trade.stopLoss) {
-          closeSimTrade(trade.id, { exitPrice: trade.stopLoss, exitReason: 'stop_loss' });
-          closedCount++;
-          continue;
-        }
-        if (trade.takeProfit && currentPrice <= trade.takeProfit) {
-          closeSimTrade(trade.id, { exitPrice: trade.takeProfit, exitReason: 'take_profit' });
-          closedCount++;
-          continue;
-        }
+      if (salida) {
+        closeSimTrade(trade.id, {
+          exitPrice:  salida.precio,
+          exitReason: salida.motivo === 'SL' ? 'stop_loss' : 'take_profit',
+        });
+        closedCount++;
+        continue;
       }
 
-      // Cierre por tiempo: 24h max
-      if (elapsed >= 24 * 60 * 60 * 1000) {
-        closeSimTrade(trade.id, { exitPrice: currentPrice, exitReason: 'time_exit_24h' });
+      // Ni stop ni objetivo en 24 h: cierre a mercado, declarado como tal.
+      if (Date.now() - inicio >= 24 * 60 * 60 * 1000) {
+        closeSimTrade(trade.id, {
+          exitPrice:  camino[camino.length - 1].close,
+          exitReason: 'time_exit_24h',
+        });
         closedCount++;
       }
     } catch (_) {}

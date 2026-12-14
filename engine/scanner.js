@@ -839,7 +839,8 @@ async function runCycle(config) {
         reasons: reasons.slice(0, 5),
         agentConfidence: cand.agentConfidence || 0,
         newsScore: newsContext?.score || 0,
-        regime: cand.newsContext?.level || 'unknown',
+        // Antes guardaba aqui el nivel de NOTICIA, no el regimen de mercado.
+        regime: cand.regimen || 'unknown',
         stopLoss: sig.sl,
         takeProfit: sig.t1,
         riskReward: sig.rr,
