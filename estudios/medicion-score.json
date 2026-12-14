@@ -1,0 +1,59 @@
+{
+  "tf": "4h",
+  "padre": "1d",
+  "velas": 3000,
+  "paso": 3,
+  "generado": "2026-12-14T21:48:23.958Z",
+  "pares": {
+    "DOGEUSDT": {
+      "barras": 902,
+      "desde": "2025-08-01",
+      "hasta": "2026-12-14",
+      "mediana": 13,
+      "p90": 35,
+      "p99": 58,
+      "maximo": 77,
+      "cruces": {
+        "40": 46,
+        "45": 35,
+        "50": 22,
+        "55": 13,
+        "60": 8,
+        "65": 3,
+        "70": 2,
+        "75": 1
+      },
+      "motivos": {
+        "sin_direccion": 308,
+        "operable": 594
+      },
+      "direcciones": {
+        "LONG": 176,
+        "SHORT": 418,
+        "WAIT": 308
+      },
+      "razonesTop": [
+        [
+          "penalizacion_sin_pullback",
+          565
+        ],
+        [
+          "ob_confluence_multi_tf",
+          508
+        ],
+        [
+          "volatilidad_ok",
+          506
+        ],
+        [
+          "hora_alta_volatilidad",
+          297
+        ],
+        [
+          "ema_alineada_bajista",
+          261
+        ]
+      ]
+    }
+  }
+}

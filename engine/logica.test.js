@@ -75,3 +75,40 @@ test('analyzeMultiTF devuelve quality (sin ella los contadores daban NaN)', () =
   assert.ok(r, 'con dos marcos y 120 velas debe analizar');
   assert.ok(['elite', 'strong', 'moderate', 'weak'].includes(r.quality), `quality=${r.quality}`);
 });
+
+test('fetchCandles pagina hacia atras cuando se piden mas de 1000 velas', async () => {
+  const real = globalThis.fetch;
+  const cerradas = Date.now() - 1000 * 60 * 60 * 24 * 400;
+  let peticiones = 0;
+  const vistos = [];
+  globalThis.fetch = async (url) => {
+    peticiones++;
+    const u = new URL(url);
+    const limit = Number(u.searchParams.get('limit'));
+    const hasta = u.searchParams.get('endTime');
+    vistos.push({ limit, hasta: hasta ? Number(hasta) : null });
+    // Devuelve `limit` velas que terminan en `hasta` (o en una fecha fija).
+    const fin = hasta ? Number(hasta) : cerradas;
+    const paso = 4 * 60 * 60 * 1000;
+    return {
+      ok: true,
+      json: async () => Array.from({ length: limit }, (_, i) => {
+        const abre = fin - (limit - i) * paso;
+        return [abre, '1', '2', '0.5', '1.5', '10', abre + paso];
+      }),
+    };
+  };
+  try {
+    const v = await fetchCandles('TESTUSDT', '4h', 2500);
+    assert.equal(v.length, 2500, 'debe juntar las paginas hasta completar lo pedido');
+    assert.ok(peticiones >= 3, `2500 velas necesitan al menos 3 paginas, hubo ${peticiones}`);
+    assert.equal(vistos[0].hasta, null, 'la primera pagina pide lo mas reciente');
+    assert.ok(vistos[1].hasta < vistos[0].limit * 1e12, 'las siguientes piden hacia atras con endTime');
+    for (let i = 1; i < v.length; i++) {
+      assert.ok(v[i].time > v[i - 1].time, `las velas deben quedar en orden ascendente (fallo en ${i})`);
+    }
+    assert.equal(new Set(v.map(c => c.time)).size, v.length, 'sin velas repetidas entre paginas');
+  } finally {
+    globalThis.fetch = real;
+  }
+});

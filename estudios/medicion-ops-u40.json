@@ -1,0 +1,168 @@
+{
+  "tf": "4h",
+  "velas": 1200,
+  "umbral": 40,
+  "generado": "2026-12-14T21:50:40.337Z",
+  "pares": {
+    "BTCUSDT": {
+      "total": {
+        "ops": 14,
+        "aciertos": 57.1,
+        "netoPct": -3.09,
+        "medioPct": -0.221
+      },
+      "dentro": {
+        "ops": 10,
+        "aciertos": 60,
+        "netoPct": 1.31,
+        "medioPct": 0.131
+      },
+      "fuera": {
+        "ops": 4,
+        "aciertos": 50,
+        "netoPct": -4.4,
+        "medioPct": -1.101
+      }
+    },
+    "ETHUSDT": {
+      "total": {
+        "ops": 17,
+        "aciertos": 35.3,
+        "netoPct": 0.95,
+        "medioPct": 0.056
+      },
+      "dentro": {
+        "ops": 10,
+        "aciertos": 50,
+        "netoPct": 16.07,
+        "medioPct": 1.607
+      },
+      "fuera": {
+        "ops": 7,
+        "aciertos": 14.3,
+        "netoPct": -15.12,
+        "medioPct": -2.16
+      }
+    },
+    "SOLUSDT": {
+      "total": {
+        "ops": 12,
+        "aciertos": 41.7,
+        "netoPct": 6.89,
+        "medioPct": 0.574
+      },
+      "dentro": {
+        "ops": 4,
+        "aciertos": 25,
+        "netoPct": -2.94,
+        "medioPct": -0.736
+      },
+      "fuera": {
+        "ops": 8,
+        "aciertos": 50,
+        "netoPct": 9.83,
+        "medioPct": 1.229
+      }
+    },
+    "BNBUSDT": {
+      "total": {
+        "ops": 10,
+        "aciertos": 50,
+        "netoPct": -1.86,
+        "medioPct": -0.186
+      },
+      "dentro": {
+        "ops": 8,
+        "aciertos": 37.5,
+        "netoPct": -2.88,
+        "medioPct": -0.36
+      },
+      "fuera": {
+        "ops": 2,
+        "aciertos": 100,
+        "netoPct": 1.02,
+        "medioPct": 0.509
+      }
+    },
+    "XRPUSDT": {
+      "total": {
+        "ops": 13,
+        "aciertos": 23.1,
+        "netoPct": -23.94,
+        "medioPct": -1.842
+      },
+      "dentro": {
+        "ops": 10,
+        "aciertos": 20,
+        "netoPct": -19.71,
+        "medioPct": -1.971
+      },
+      "fuera": {
+        "ops": 3,
+        "aciertos": 33.3,
+        "netoPct": -4.23,
+        "medioPct": -1.412
+      }
+    },
+    "ADAUSDT": {
+      "total": {
+        "ops": 13,
+        "aciertos": 61.5,
+        "netoPct": 9.82,
+        "medioPct": 0.756
+      },
+      "dentro": {
+        "ops": 7,
+        "aciertos": 42.9,
+        "netoPct": -6.59,
+        "medioPct": -0.942
+      },
+      "fuera": {
+        "ops": 6,
+        "aciertos": 83.3,
+        "netoPct": 16.42,
+        "medioPct": 2.736
+      }
+    },
+    "DOGEUSDT": {
+      "total": {
+        "ops": 13,
+        "aciertos": 61.5,
+        "netoPct": 8.49,
+        "medioPct": 0.653
+      },
+      "dentro": {
+        "ops": 8,
+        "aciertos": 62.5,
+        "netoPct": 6.62,
+        "medioPct": 0.828
+      },
+      "fuera": {
+        "ops": 5,
+        "aciertos": 60,
+        "netoPct": 1.87,
+        "medioPct": 0.373
+      }
+    }
+  },
+  "agregado": {
+    "total": {
+      "ops": 92,
+      "aciertos": 46.7,
+      "netoPct": -2.75,
+      "medioPct": -0.03
+    },
+    "dentro": {
+      "ops": 57,
+      "aciertos": 43.9,
+      "netoPct": -8.12,
+      "medioPct": -0.142
+    },
+    "fuera": {
+      "ops": 35,
+      "aciertos": 51.4,
+      "netoPct": 5.37,
+      "medioPct": 0.153
+    }
+  }
+}

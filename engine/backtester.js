@@ -4,6 +4,7 @@
 //  Uso: node engine/backtester.js [SYMBOL] [TF] [LOOKBACK]
 // ═══════════════════════════════════════════════════════════════
 import { TF_PARENT } from './signals.js';
+import { fetchCandles } from './scanner.js';
 import { writeFileSync, existsSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -15,42 +16,21 @@ import { decidirSenal } from './decision.js';
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
 // ── FETCH CANDLES ──────────────────────────────────────────────
-async function fetchCandles(symbol, interval, limit = 500) {
-  const endpoints = [
-    'https://data-api.binance.vision/api/v3/klines',
-    'https://api1.binance.com/api/v3/klines',
-    'https://api2.binance.com/api/v3/klines',
-  ];
-  let ultimoError;
-  for (const base of endpoints) {
-    try {
-      const url = `${base}?symbol=${symbol}&interval=${interval}&limit=${limit}`;
-      const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 Backtester' }, signal: AbortSignal.timeout(15000) });
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      // La ULTIMA vela que devuelve Binance esta EN CURSO (k[6] = cierre previsto).
-      // El backtest itera sobre barras cerradas; en vivo se operaba sobre la barra a
-      // medio formar, asi que median sistemas distintos. Aqui solo barras cerradas.
-      const ahora = Date.now();
-      return data.map(k => ({
-        time: +k[0] / 1000,
-        open: +k[1], high: +k[2], low: +k[3], close: +k[4], vol: +k[5],
-        cierrePrevisto: +k[6],
-      })).filter(v => v.cierrePrevisto <= ahora)
-        .map(({ cierrePrevisto, ...v }) => v);
-    } catch (e) { ultimoError = e; }
-  }
-  // Antes decia solo "No se pudieron obtener velas": con eso es imposible distinguir
-  // un fallo de red de un bug del codigo.
-  throw new Error(`No se pudieron obtener velas de Binance (${symbol} ${interval}): ${ultimoError?.message || 'sin detalle'}`);
-}
+// La descarga vive en engine/scanner.js: una sola implementacion, con la vela en
+// curso ya descartada, tiempo de espera y paginacion para historial largo.
 
 // ── FETCH MAYOR CANDLES ────────────────────────────────────────
-async function fetchMayorCandles(symbol, tf) {
+// Cuantas velas del marco mayor caben en una del marco hijo.
+const VELAS_POR_PADRE = { '1h': 4, '4h': 6, '1d': 7 };
+
+async function fetchMayorCandles(symbol, tf, lookback = 500) {
   const parentTf = TF_PARENT[tf];
   if (!parentTf) return null;
   try {
-    return await fetchCandles(symbol, parentTf, 200);
+    // Antes eran 200 fijas: con 3000 velas de 4h solo cubrian el ultimo tramo y el
+    // resto del recorrido se quedaba sin marco mayor (y por tanto sin decision).
+    const necesarias = Math.ceil(lookback / (VELAS_POR_PADRE[tf] || 6)) + 60;
+    return await fetchCandles(symbol, parentTf, Math.max(200, necesarias));
   } catch {
     return null;
   }
@@ -70,7 +50,7 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
 
   // Descargar TF mayor
   console.log(`📥 Descargando TF mayor (${TF_PARENT[tf] || 'N/A'})...`);
-  const mayorCandles = await fetchMayorCandles(symbol, tf);
+  const mayorCandles = await fetchMayorCandles(symbol, tf, lookback);
   console.log(`✅ TF mayor: ${mayorCandles ? mayorCandles.length + ' velas' : 'no disponible'}\n`);
 
   const parentTf = TF_PARENT[tf] || null;   // declarado AQUI: antes solo existia dentro de fetchMayorCandles

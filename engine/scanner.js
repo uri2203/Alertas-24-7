@@ -175,7 +175,25 @@ function registerSent(sym, dir) {
 // tener que pedir el precio aparte ni usar un cierre de hace horas.
 export const PRECIO_EN_VIVO = {};
 
+// Binance entrega 1000 velas como maximo por peticion. Con limit mayor se pagina
+// hacia atras con endTime, que es lo que permite medir sobre años y no sobre meses.
 export async function fetchCandles(symbol, interval, limit = 500) {
+  if (limit <= 1000) return fetchPagina(symbol, interval, limit, null);
+
+  const todas = [];
+  let hasta = null;
+  while (todas.length < limit) {
+    const falta  = Math.min(1000, limit - todas.length);
+    const pagina = await fetchPagina(symbol, interval, falta, hasta);
+    if (!pagina.length) break;
+    todas.unshift(...pagina);
+    hasta = pagina[0].time * 1000 - 1;
+    await new Promise(r => setTimeout(r, 120));   // cortesia con la API publica
+  }
+  return todas;
+}
+
+async function fetchPagina(symbol, interval, limit, hasta) {
   const endpoints = [
     'https://data-api.binance.vision/api/v3/klines',
     'https://api1.binance.com/api/v3/klines',
@@ -185,7 +203,8 @@ export async function fetchCandles(symbol, interval, limit = 500) {
   let lastError;
   for (const base of endpoints) {
     try {
-      const url = `${base}?symbol=${symbol}&interval=${interval}&limit=${limit}`;
+      const url = `${base}?symbol=${symbol}&interval=${interval}&limit=${limit}`
+        + (hasta ? `&endTime=${hasta}` : '');
       const res = await fetch(url, {
         headers: { 'User-Agent': 'Mozilla/5.0 (Server Daemon)' },
         signal:  AbortSignal.timeout(FETCH_TIMEOUT_MS),
