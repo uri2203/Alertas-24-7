@@ -70,14 +70,20 @@ function guardarCooldown() {
 const MAYOR_CACHE_MS = 3 * 60 * 1000;
 const FETCH_TIMEOUT_MS = 10 * 1000;  // sin timeout, una conexion medio abierta cuelga el ciclo para siempre
 export const CICLO_MS = 15 * 60 * 1000;
-const PISO_SCORE  = 60;  // piso y techo del umbral adaptativo (antes el piso 80 lo invertia)
+const PISO_SCORE  = 55;   // p98 del mismo tramo: deja un escalon de holgura al umbral adaptativo  // piso y techo del umbral adaptativo (antes el piso 80 lo invertia)
 const TECHO_SCORE = 95;
 const ANTI_CONTRA_MS = 2 * 60 * 60 * 1000; // 2 horas (bajado de 4h)
 const OPT_RETRAIN_MS = 6 * 60 * 60 * 1000;
 
 // ═══ CONFIGURACIÓN DE CALIDAD ══════════════════════════════════
 const MIN_QUALITY = 'strong';  // 'elite' (85+) o 'strong' (70+)
-const MIN_SCORE_STRUCTURE = 70; // Señales strong+ (bajado de 85 para más frecuencia)
+// 60 = p99 de la distribucion del score MEDIDA SOLO en el tramo dentro de muestra
+// (ver estudios/2026-12-14-rehacer-la-condicion.md). Con 70 el sistema cruzaba el
+// umbral 7 veces en 6314 barras: no avisaba casi nunca. Con 60 produce del orden de
+// 7-8 operaciones por par en 8 meses, que ya es medible, y es el unico umbral
+// probado que aguanta quitarle el mejor par (+28,22%) y el segundo (+13,74%).
+// Para volver atras: poner 70 aqui. Nada mas depende de este valor.
+const MIN_SCORE_STRUCTURE = 60;
 const BEST_OF_CYCLE = false;   // Enviar hasta 3 señales por escaneo
 
 // ── ML CLASSIFIER GLOBAL ─────────────────────────────────────────
@@ -575,6 +581,10 @@ async function runCycle(config) {
         velasPorTF:    candlesByTF,
         sym,
         umbralMin:     dynamicScore.minScore,
+        // El umbral adaptativo movia SOLO la puerta de confluencia, que no es la
+        // que decide: la vinculante es la de calidad, que estaba fija en 70. Con
+        // el win rate ya midiendo dinero (commit e60b83d), que gobierne las dos.
+        scoreMinimo:   dynamicScore.minScore,
         precioEntrada: STATE.prices[sym] || null,
       });
 
