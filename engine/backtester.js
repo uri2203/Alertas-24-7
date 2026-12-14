@@ -3,13 +3,14 @@
 //  Backtester automático con ML + Risk + Regime + Monte Carlo
 //  Uso: node engine/backtester.js [SYMBOL] [TF] [LOOKBACK]
 // ═══════════════════════════════════════════════════════════════
-import { scoreSignal, TF_CONFIG, TF_PARENT } from './signals.js';
+import { TF_PARENT } from './signals.js';
 import { writeFileSync, existsSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { LogisticClassifier } from './ml.js';
-import { kellyFraction, calcPositionSize, calcDynamicSL, calcDynamicTP, checkMaxDrawdown, generateRiskReport } from './risk.js';
+import { kellyFraction, calcPositionSize, checkMaxDrawdown, generateRiskReport } from './risk.js';
 import { monteCarloSimulation, monteCarloReport, robustnessScore } from './monte.js';
+import { decidirSenal } from './decision.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 
@@ -72,7 +73,11 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
   const mayorCandles = await fetchMayorCandles(symbol, tf);
   console.log(`✅ TF mayor: ${mayorCandles ? mayorCandles.length + ' velas' : 'no disponible'}\n`);
 
-  const MIN_SCORE = 6.0;
+  const parentTf = TF_PARENT[tf] || null;   // declarado AQUI: antes solo existia dentro de fetchMayorCandles
+  // Antes: MIN_SCORE = 6.0 sobre la escala 0-11 de scoreSignal, un motor que NO es
+  // el que manda las alertas. Ahora se exige lo mismo que en vivo: calidad
+  // 'strong' (>=70/100) de structureScore, dentro de decidirSenal.
+  const UMBRAL_ESTRUCTURA = Number(process.env.UMBRAL || 70);
   const WINDOW = 200;
   const ENTRY_OFFSET = 1;          // entrar en la apertura de la vela siguiente (antes 5 = 20 h de retraso en 4h)
   const SLIPPAGE = 0.001;
@@ -99,9 +104,10 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
   const maxEvalCandles = Math.max(...evalHours) + 5;
   const loopEnd = Math.min(allCandles.length - maxEvalCandles, allCandles.length - 1);
 
-  console.log(`🔄 Simulando señales con ML+Risk+Regime (MIN_SCORE=${MIN_SCORE})...\n`);
+  console.log(`🔄 Simulando señales con decision unificada (umbral=${UMBRAL_ESTRUCTURA}/100)...\n`);
 
   let signalsFound = 0;
+  const motivos = {};
   let erroresVela = 0;
   let primerError = null;
   let mlFiltered = 0;
@@ -253,7 +259,7 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
           // trailing stop estaban marcadas WIN aunque cerraran por debajo de la entrada.
           openTrade.result = openTrade.pnl > 0 ? 'WIN' : 'LOSS';
         trades.push(openTrade);
-        equity *= (1 + pnl);
+        equity *= (1 + openTrade.pnl);  // el NETO, no el bruto
         peakEquity = Math.max(peakEquity, equity);
         openTrade = null;
         continue;
@@ -270,16 +276,38 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
       }
 
       const window = allCandles.slice(0, i + 1);
-      const mayorWindow = mayorCandles
-        ? mayorCandles.slice(0, Math.floor(i * (mayorCandles.length / allCandles.length)) + 1)
-        : null;
+      const tAhora = allCandles[i].time;
+      // Ventana del TF mayor ALINEADA POR TIEMPO. Antes se escalaba por indice
+      // (i * mayor.length / allCandles.length): con series de distinta longitud
+      // (500 velas de 4h = 83 dias frente a 200 velas diarias = 200 dias) eso metia
+      // velas del FUTURO en el analisis.
+      const mayorWindow = mayorCandles ? mayorCandles.filter(v => v.time <= tAhora) : null;
 
-      // scoreSignal ahora incluye ML + regime internamente
-      const sig = await scoreSignal(window, tf, TF_CONFIG, mayorWindow, {
-        mlClassifier: mlTrained ? mlClassifier : null,
-      });
+      const velasPorTF = {};
+      if (mayorWindow && mayorWindow.length >= 50) velasPorTF[parentTf] = mayorWindow;
+      velasPorTF[tf] = window;
 
-      if (sig && sig.signal !== 'WAIT' && sig.score >= MIN_SCORE) {
+      // LA MISMA decision que toma el escaner en vivo.
+      const decision = decidirSenal({ velasPorTF, sym: symbol, umbralMin: UMBRAL_ESTRUCTURA, scoreMinimo: UMBRAL_ESTRUCTURA });
+      motivos[decision.motivo] = (motivos[decision.motivo] || 0) + 1;
+
+      const sig = decision.ok ? {
+        signal:       decision.direccion,
+        score:        decision.score,
+        quality:      decision.quality,
+        reasons:      decision.reasons,
+        // atr ABSOLUTO: decidirSenal lo da en porcentaje y el trailing lo multiplica
+        // por el precio.
+        atr:          (decision.atrPct / 100) * decision.entry,
+        sl:           decision.sl,
+        t1:           decision.t1,
+        t2:           decision.t2,
+        regime:       decision.regimen ? { regime: decision.regimen } : null,
+        mlConfidence: null,
+        fib:          null,
+      } : null;
+
+      if (sig) {
         // Track stats
         if (sig.regimeBlocked) { regimeBlocked++; continue; }
         if (sig.mlFiltered) { mlFiltered++; continue; }
@@ -300,14 +328,10 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
         const entryPrice = entryCandle.open * (1 + (sig.signal === 'LONG' ? SLIPPAGE : -SLIPPAGE));
         const atr = sig.atr || (sig.rules?.atr) || 0;
 
-        // ── DYNAMIC SL/TP WITH RISK MANAGEMENT ────────────────
-        let sl, t1, t2;
-        const riskSL = calcDynamicSL(entryPrice, sig.signal, atr, sig.fib, sig.regime?.regime);
-        const riskTP = calcDynamicTP(entryPrice, riskSL || (sig.signal === 'LONG' ? entryPrice - atr * 2 : entryPrice + atr * 2), sig.signal, sig.fib, sig.regime?.regime);
-
-        sl = riskSL || sig.sl || (sig.signal === 'LONG' ? entryPrice - atr * 2 : entryPrice + atr * 2);
-        t1 = riskTP?.t1 || sig.t1 || (sig.signal === 'LONG' ? entryPrice + atr * 2 : entryPrice - atr * 2);
-        t2 = riskTP?.t2 || sig.t2 || (sig.signal === 'LONG' ? entryPrice + atr * 4 : entryPrice - atr * 4);
+        // Los niveles son los que dio la decision, es decir LOS MISMOS que iria a
+        // decir la alerta. Se entra en la apertura siguiente; esa diferencia es el
+        // deslizamiento, ya modelado.
+        const sl = sig.sl, t1 = sig.t1, t2 = sig.t2;
 
         // ── POSITION SIZING ────────────────────────────────────
         const wins = trades.filter(t => t.result === 'WIN');
@@ -368,6 +392,11 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
   console.log(`   ML filtradas: ${mlFiltered}`);
   console.log(`   Regime bloqueadas: ${regimeBlocked}`);
   console.log(`   Trades ejecutados: ${trades.length}`);
+  console.log(`   Umbral exigido: ${UMBRAL_ESTRUCTURA}/100 (el mismo que en vivo)`);
+  const porMotivo = Object.entries(motivos).sort((a, b) => b[1] - a[1]);
+  if (porMotivo.length) {
+    console.log(`   Barras por motivo: ${porMotivo.map(([k, v]) => `${k}=${v}`).join(', ')}`);
+  }
   if (erroresVela) {
     console.log(`   ⚠️  Velas con error: ${erroresVela} — primero: ${primerError}`);
   }

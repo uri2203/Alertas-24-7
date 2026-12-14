@@ -11,8 +11,8 @@ import { extractFeatures, LogisticClassifier } from './ml.js';
 import { calcPositionSize, kellyFraction } from './risk.js';
 import { geneticOptimize } from './optimizer.js';
 import { agentPredict, trainFromHistory, trainOnWinners, trainOnNews, getAgentStats, exportQTable, importQTable, liveLearn, getAgentLiveStatus } from './agent.js';
-import { analyzeMultiTF, complementaryIndicators, structureScore } from './confluence.js';
-import { checkSpread, checkTimeFilter, multiTFBlockConfluence, checkInvalidation, getDynamicMinScore } from './structure.js';
+import { decidirSenal } from './decision.js';
+import { checkSpread, checkTimeFilter, checkInvalidation, getDynamicMinScore } from './structure.js';
 import { analyzeCorrelation } from './correlation.js';
 import { canOpenPosition, managePosition, getPositionStats } from './position.js';
 import { checkPortfolioRisk, registerPosition, registerPositionClose, checkEmergencyStop, getPortfolioSummary, resetDaily } from './portfolio.js';
@@ -246,6 +246,12 @@ async function trainMLClassifier(config) {
         const WINDOW = 200;
         for (let i = WINDOW; i < candles.length - 50; i += 10) {
           const window = candles.slice(0, i + 1);
+          // OJO: aqui los ejemplos de entrenamiento se generan con scoreSignal, que
+          // NO es el motor que decide las alertas (ese es decidirSenal, en
+          // engine/decision.js): el agente aprende de setups de un motor y luego
+          // filtra los de otro. No se unifico porque con el umbral de produccion (70)
+          // decidirSenal da CERO señales y el entrenamiento quedaria vacio. Es una
+          // decision de producto, no un arreglo.
           const sig = await scoreSignal(window, tf, TF_CONFIG);
           if (!sig || sig.signal === 'WAIT') continue;
 
@@ -317,7 +323,13 @@ async function trainMLClassifier(config) {
           const WINDOW = 200;
           for (let i = WINDOW; i < candles.length - 50; i += 10) {
             const window = candles.slice(0, i + 1);
-            const sig = await scoreSignal(window, tf, TF_CONFIG);
+            // OJO: aqui los ejemplos de entrenamiento se generan con scoreSignal, que
+          // NO es el motor que decide las alertas (ese es decidirSenal, en
+          // engine/decision.js): el agente aprende de setups de un motor y luego
+          // filtra los de otro. No se unifico porque con el umbral de produccion (70)
+          // decidirSenal da CERO señales y el entrenamiento quedaria vacio. Es una
+          // decision de producto, no un arreglo.
+          const sig = await scoreSignal(window, tf, TF_CONFIG);
             if (!sig || sig.signal === 'WAIT') continue;
 
             const entryPrice = candles[i].close;
@@ -536,31 +548,32 @@ async function runCycle(config) {
       // ═══ FILTRO 3: DYNAMIC SCORE (volatilidad) ════════════════
       const dynamicScore = getDynamicMinScore(adaptiveMinScore, candlesByTF[entryTF]);
 
-      // ═══ ANÁLISIS DE ESTRUCTURA MULTI-TF ═══════════════════════
-      const multiTF = analyzeMultiTF(candlesByTF);
-      if (!multiTF || multiTF.percentage < dynamicScore.minScore) {
-        if (multiTF) {
-          if (multiTF.quality in STATE.structure) STATE.structure[multiTF.quality]++;
-          if (multiTF.percentage < dynamicScore.minScore) STATE.structure.filtered++;
-        }
-        continue;
-      }
+      // ═══ LA DECISION (compartida con el backtester) ════════════
+      // Antes esta cadena vivia aqui dentro y el backtester tenia OTRA distinta
+      // (scoreSignal, escala 0-11): el backtest validaba un sistema que no era el
+      // que mandaba las alertas. Ahora los dos llaman a engine/decision.js.
+      const decision = decidirSenal({
+        velasPorTF:    candlesByTF,
+        sym,
+        umbralMin:     dynamicScore.minScore,
+        precioEntrada: STATE.prices[sym] || null,
+      });
 
-      // ═══ INDICADORES COMPLEMENTARIOS ═══════════════════════════
-      const indicators = complementaryIndicators(candlesByTF[entryTF]);
-
-      // ═══ SCORING FINAL ═════════════════════════════════════════
-      const structResult = structureScore(multiTF, indicators, sym, candlesByTF[entryTF]);
-
-      // Solo calidad 'strong' o 'elite'
-      if (structResult.quality !== 'strong' && structResult.quality !== 'elite') {
-        if (structResult.quality in STATE.structure) STATE.structure[structResult.quality]++;
+      if (decision.quality && decision.quality in STATE.structure) STATE.structure[decision.quality]++;
+      if (!decision.ok) {
         STATE.structure.filtered++;
-        console.log(`   [STRUCT] ${sym} ${structResult.quality} (${structResult.score}/100) — filtrado`);
+        console.log(`   [STRUCT] ${sym} ${decision.motivo} (${decision.score ?? 0}/100) — filtrado`);
         continue;
       }
 
-      if (structResult.quality in STATE.structure) STATE.structure[structResult.quality]++;
+      const multiTF     = decision.multiTF;
+      const indicators  = decision.indicators;
+      const structResult = {
+        score:     decision.score,
+        quality:   decision.quality,
+        reasons:   decision.reasons,
+        direction: decision.direccion,
+      };
 
       // ═══ FILTRO 4: INVALIDATION CHECK ═════════════════════════
       // Verificar que el precio no ya pasó la zona de entrada
@@ -591,12 +604,8 @@ async function runCycle(config) {
         const struct = analyzeStructure(candles);
         if (struct?.blocks) blocksByTF[tf] = struct.blocks;
       }
-      const obConfluence = multiTFBlockConfluence(blocksByTF);
-      if (obConfluence?.isStrong) {
-        // Bonus de score por confluencia de OB
-        structResult.score = Math.min(100, structResult.score + 5);
-        structResult.reasons.push('ob_confluence_multi_tf');
-      }
+      // El bonus por confluencia de OB ya viene aplicado desde decidirSenal.
+      const obConfluence = decision.obConfluence;
 
       // ═══ FILTROS ADICIONALES ══════════════════════════════════
 
@@ -668,6 +677,12 @@ async function runCycle(config) {
       candidates.push({
         sym,
         direction: structResult.direction,
+        entry: decision.entry,
+        sl:    decision.sl,
+        t1:    decision.t1,
+        t2:    decision.t2,
+        rr:    decision.rr,
+        regimen: decision.regimen,
         score: structResult.score,
         quality: structResult.quality,
         reasons: structResult.reasons,
@@ -736,8 +751,17 @@ async function runCycle(config) {
       macro: multiTF.macroDirection,
       pullback: multiTF.pullbackSetup?.zone,
       atr: indicators?.atrPct || 0,
+      // NIVELES: antes sig.sl, sig.t1, sig.t2 y sig.rr no existian, asi que la
+      // alerta de Telegram imprimia "—" en Stop/Target/R:R, el diario guardaba
+      // stopLoss: undefined y el evaluador no tenia contra que medir.
+      price: cand.entry,
+      entry: cand.entry,
+      sl:    cand.sl,
+      t1:    cand.t1,
+      t2:    cand.t2,
+      rr:    cand.rr,
       mlConfidence: null,
-      regime: null,
+      regime: cand.regimen,
       agentSizing: agentSizing || { multiplier: 1.0, label: 'NORMAL' },
       newsScore: newsContext?.score || 0,
       newsLevel: newsContext?.level || 'none',
