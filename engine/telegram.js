@@ -72,7 +72,7 @@ export function buildAlertMessage(sym, tf, sig) {
   // Un stop movil que no se avisa no existe: el usuario opera a mano y nadie
   // le dice que mueva la orden. Sin este aviso el trailing solo existe en el backtest.
   const trailingLine = sig.atr > 0
-    ? `\n🔒 <i>Stop movil activo: si la operacion gana mas de un 1% te aviso para que muevas el stop. Mientras no llegue aviso, dejalo donde esta.</i>\n`
+    ? `\n🔒 <i>Stop movil activo: si la operacion gana mas de un 1% te aviso para que muevas el stop. Mientras no llegue aviso, dejalo donde esta. El sistema sigue la operacion hasta 48 h.</i>\n`
     : '';
 
   const mlLine = sig.mlConfidence

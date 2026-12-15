@@ -84,3 +84,65 @@ Las dos salidas coherentes:
 
 Lo que no es coherente es lo de ahora: pedir un objetivo a 40 h y cerrar a las
 24.
+
+---
+
+# ACTUALIZACIÓN: horizonte alargado a 48 h
+
+Cambiado en los tres sitios a la vez: `tracker.js` (`HORIZONTE_MS`), la cuenta de
+papel y el backtester. La alerta ya lo dice: *"El sistema sigue la operación
+hasta 48 h"*.
+
+## El fallo que casi meto
+
+El camino se recorría con **300 velas de 5m = 25 horas** — había incluso un
+comentario diciéndolo. Al alargar el horizonte a 48 h, un stop tocado en la hora
+40 **no se habría visto nunca**: la operación habría cerrado "por tiempo" con el
+precio de la hora 25.
+
+Ahora las velas se **derivan** del horizonte (`VELAS_CAMINO`), no son un número
+fijo. Y hay una prueba que lo vigila; comprobada contra el fallo: con las 300 de
+antes falla diciendo *"pide 300 velas de 5m y hacen falta al menos 576"*.
+
+De paso, el tracker tiene ya `TRACKER_DATA_DIR`, igual que `SIM_DATA_DIR` en la
+cuenta de papel: antes una prueba de `evaluatePending` habría escrito sobre el
+tracker de verdad.
+
+## Lo que mide el sistema ya coherente
+
+| | Ops | Aciertos | Neto |
+|---|---:|---:|---:|
+| Dentro de muestra | 13 | 46,2% | **+0,11%** |
+| Fuera de muestra | 16 | 56,3% | **+30,66%** |
+
+## Y la prueba de concentración, que es la que manda
+
+| Par | Neto | Ops | % del total |
+|---|---:|---:|---:|
+| ADAUSDT | +22,67% | 3 | **74%** |
+| SOLUSDT | +10,00% | 2 | 33% |
+| BTCUSDT | +5,57% | 2 | 18% |
+| DOGEUSDT | +4,36% | 2 | 14% |
+| BNBUSDT | −2,53% | 1 | −8% |
+| ETHUSDT | −4,17% | 4 | −14% |
+| XRPUSDT | −5,24% | 2 | −17% |
+
+- Sin el mejor par: **+7,99%**
+- **Sin los dos mejores: −2,01%**
+
+## Conclusión, que no ha cambiado
+
+Alargar el horizonte era lo correcto **por coherencia**: el sistema calculaba
+objetivos que tardan una mediana de 40 horas y los cerraba a las 24. Ahora pide
+y espera lo mismo.
+
+Pero **no ha creado ninguna prueba de que el sistema gane**:
+
+- Dentro de muestra es +0,11%, o sea cero.
+- Fuera de muestra, **el 74% del resultado es un solo par en tres
+  operaciones**, y quitando los dos mejores se va a negativo.
+- 16 operaciones no deciden nada en ningún sentido.
+
+Que el número bonito haya vuelto (+30,66%) no significa que la ventaja exista;
+significa que el sistema por fin hace lo que el backtest mide. Lo único que
+puede responder de verdad sigue siendo la validación hacia delante en papel.

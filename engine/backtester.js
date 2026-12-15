@@ -79,11 +79,11 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
 //    LA MISMA funcion, nivelTrailing. Antes habia dos versiones: la de libreria,
 //    que no usaba nadie, y una escrita a mano aqui, que era la unica que corria
 //    y que el sistema no ejecutaba. Con TRAILING=0 se mide sin el.
-//  - HORIZONTE: aqui eran 48 h y el sistema real cierra a las 24 (HORIZONTE_MS
-//    en tracker.js y el cierre por tiempo de sim-trading). El backtest le daba
-//    el doble de tiempo a cada operacion para salir bien.
+//  - HORIZONTE: 48 h, el MISMO que tracker.js y sim-trading. Durante un tiempo
+//    aqui habia 48 y alla 24, asi que el backtest le daba el doble de tiempo a
+//    cada operacion. Ahora los tres cierran igual.
 const USAR_TRAILING   = process.env.TRAILING !== '0';
-const HORIZONTE_HORAS = Number(process.env.HORIZONTE_HORAS || 24);
+const HORIZONTE_HORAS = Number(process.env.HORIZONTE_HORAS || 48);
   // Division dentro/fuera de muestra: sin ella, optimizar sobre la misma ventana
   // que se evalua produce resultados que no se repiten en vivo.
   const corteMuestra = allCandles[Math.floor(allCandles.length * 0.7)].time;

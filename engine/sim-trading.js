@@ -8,6 +8,11 @@ import { join } from 'path';
 // La misma funcion que usa el tracker para decidir el resultado: una sola.
 import { recorrerCamino } from './tracker.js';
 
+// El horizonte es el MISMO que el del tracker: 48 h. Medido, la mediana de
+// resolucion son 40 horas, asi que 24 cerraba casi todo a mitad de vuelo.
+const HORIZONTE_MS  = 48 * 60 * 60 * 1000;
+const VELAS_CAMINO  = Math.ceil(HORIZONTE_MS / (5 * 60 * 1000)) + 24;
+
 // Cada cuanto se puede mover la orden en la vida real, por marco de entrada.
 const MS_POR_TF = {
   '15m': 15 * 60 * 1000, '30m': 30 * 60 * 1000, '1h': 60 * 60 * 1000,
@@ -212,7 +217,7 @@ export async function evaluateSimTrades(fetchCandlesFn) {
       // AHORA: se recorre el camino real desde la entrada con velas de 5m y se
       // cierra en lo que se toque primero (empate en la misma vela = stop).
       const inicio = new Date(trade.entryTime).getTime();
-      const todas  = await fetchCandlesFn(trade.sym, '5m', 300);
+      const todas  = await fetchCandlesFn(trade.sym, '5m', VELAS_CAMINO);
       const camino = (todas || []).filter(c => c.time * 1000 >= inicio);
       if (!camino.length) continue;
 
@@ -237,10 +242,10 @@ export async function evaluateSimTrades(fetchCandlesFn) {
       }
 
       // Ni stop ni objetivo en 24 h: cierre a mercado, declarado como tal.
-      if (Date.now() - inicio >= 24 * 60 * 60 * 1000) {
+      if (Date.now() - inicio >= HORIZONTE_MS) {
         closeSimTrade(trade.id, {
           exitPrice:  camino[camino.length - 1].close,
-          exitReason: 'time_exit_24h',
+          exitReason: 'time_exit_48h',
         });
         closedCount++;
       }

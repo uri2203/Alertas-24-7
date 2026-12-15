@@ -11,7 +11,10 @@ import { closeTrade } from './journal.js';
 import { nivelTrailing } from './risk.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const DATA_DIR  = join(__dirname, '..', 'data');
+// TRACKER_DATA_DIR permite apuntar a otra carpeta, igual que SIM_DATA_DIR en la
+// cuenta de papel: sin eso, una prueba de evaluatePending escribiria sobre el
+// tracker de verdad.
+const DATA_DIR  = process.env.TRACKER_DATA_DIR || join(__dirname, '..', 'data');
 const DATA_FILE = join(DATA_DIR, 'tracker.json');
 
 // Asegurar que existe el directorio data/
@@ -84,7 +87,19 @@ export async function trackSignal(sym, tf, sig, isDivergence = false, extra = {}
 // AHORA: se recorre el camino real desde la entrada (velas de 5m) y se cierra en
 // el stop o en el objetivo, lo que ocurra primero. Si ambos caen en la misma vela
 // se asume el stop (criterio conservador, el mismo del backtester).
-const HORIZONTE_MS = 24 * 60 * 60 * 1000;
+// 48 h, no 24. MEDIDO: con 24 h NINGUNA operacion llegaba al objetivo, y la
+// mediana de resolucion real es de 40 HORAS (solo 9 de 28 se resuelven dentro de
+// 24 h). El sistema calculaba objetivos a ~40 h y cerraba a las 24, cortando la
+// mayoria de las operaciones a mitad de vuelo. El motivo del cambio es
+// ESTRUCTURAL -el horizonte tiene que cuadrar con los objetivos que el propio
+// sistema pone-, no que midiera mejor: con 29 operaciones eso seria ajustar al
+// ruido.
+const HORIZONTE_MS = 48 * 60 * 60 * 1000;
+
+// Las velas del camino SE DERIVAN del horizonte. Antes eran 300 fijas (25 h) con
+// un comentario que decia justo eso; al alargar a 48 h habrian dejado ciego al
+// sistema en el tramo nuevo: un stop tocado en la hora 40 no se habria visto.
+const VELAS_CAMINO = Math.ceil(HORIZONTE_MS / (5 * 60 * 1000)) + 24;   // +2 h de margen
 
 // Un stop movil que no se avisa no existe: el usuario opera a mano. Solo se
 // avisa cuando el nivel mejora al menos esto respecto a lo ya avisado, para no
@@ -163,10 +178,10 @@ export async function evaluatePending(fetchCandlesFn) {
     const inicio  = new Date(rec.sentAt).getTime();
     const elapsed = now - inicio;
 
-    // Camino desde la entrada: 300 velas de 5m cubren 25 h.
+    // Camino desde la entrada, cubriendo el horizonte entero.
     let velas = [];
     try {
-      const todas = await fetchCandlesFn(rec.sym, '5m', 300);
+      const todas = await fetchCandlesFn(rec.sym, '5m', VELAS_CAMINO);
       velas = (todas || []).filter(c => c.time * 1000 >= inicio);
     } catch (_) { continue; }
     if (!velas.length) continue;
