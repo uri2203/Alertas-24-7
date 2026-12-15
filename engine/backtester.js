@@ -71,6 +71,18 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
   // Comision taker de contado ida y vuelta (tarifa publica 0,1% por lado).
   // Sin esto, TODA cifra del backtest era bruta y por tanto inservible para decidir.
   const COSTO_IDA_VUELTA = 0.002;
+
+// El backtest tiene que medir LO QUE EL SISTEMA HACE, no lo que podria hacer.
+//  - TRAILING: el stop movil existe SOLO aqui. El tracker, la cuenta de papel y
+//    la alerta que recibe el usuario trabajan con stop y objetivo fijos; nadie
+//    va moviendo el stop. Medido: cerraba 7 de 29 operaciones aportando +9,15%
+//    de un +30,76% total. Con TRAILING=1 se puede volver a activar para
+//    explorar, pero entonces lo que se mide no es el producto.
+//  - HORIZONTE: aqui eran 48 h y el sistema real cierra a las 24 (HORIZONTE_MS
+//    en tracker.js y el cierre por tiempo de sim-trading). El backtest le daba
+//    el doble de tiempo a cada operacion para salir bien.
+const USAR_TRAILING   = process.env.TRAILING === '1';
+const HORIZONTE_HORAS = Number(process.env.HORIZONTE_HORAS || 24);
   // Division dentro/fuera de muestra: sin ella, optimizar sobre la misma ventana
   // que se evalua produce resultados que no se repiten en vivo.
   const corteMuestra = allCandles[Math.floor(allCandles.length * 0.7)].time;
@@ -219,8 +231,8 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
         }
       }
 
-      // Actualizar trailing stop si hay ganancia
-      if (openTrade) {
+      // Actualizar trailing stop si hay ganancia (apagado por defecto)
+      if (USAR_TRAILING && openTrade) {
         const currentProfit = openTrade.signal === 'LONG'
           ? (currentCandle.close - openTrade.entryPrice) / openTrade.entryPrice
           : (openTrade.entryPrice - currentCandle.close) / openTrade.entryPrice;
@@ -236,8 +248,8 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
         }
       }
 
-      // Si lleva más de 48h, cerrar
-      if (hoursElapsed > 48) {
+      // Cierre por tiempo, con el MISMO horizonte que el sistema real.
+      if (hoursElapsed > HORIZONTE_HORAS) {
         openTrade.exitPrice = currentCandle.close;
         openTrade.exitTime = currentCandle.time;
         const pnl = openTrade.signal === 'LONG'

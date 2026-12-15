@@ -2,66 +2,66 @@
   "tf": "4h",
   "velas": 1200,
   "umbral": 60,
-  "generado": "2026-12-15T14:47:11.776Z",
+  "generado": "2026-12-15T15:01:24.025Z",
   "pares": {
     "BTCUSDT": {
       "total": {
         "ops": 5,
         "aciertos": 60,
-        "netoPct": 3.39,
-        "medioPct": 0.679
+        "netoPct": 0.38,
+        "medioPct": 0.075
       },
       "dentro": {
         "ops": 3,
         "aciertos": 33.3,
-        "netoPct": -2.18,
-        "medioPct": -0.726
+        "netoPct": -0.96,
+        "medioPct": -0.321
       },
       "fuera": {
         "ops": 2,
         "aciertos": 100,
-        "netoPct": 5.57,
-        "medioPct": 2.786
+        "netoPct": 1.34,
+        "medioPct": 0.67
       }
     },
     "ETHUSDT": {
       "total": {
         "ops": 7,
         "aciertos": 28.6,
-        "netoPct": -3.38,
-        "medioPct": -0.483
+        "netoPct": -10.92,
+        "medioPct": -1.56
       },
       "dentro": {
         "ops": 3,
         "aciertos": 33.3,
-        "netoPct": 0.79,
-        "medioPct": 0.263
+        "netoPct": 0.45,
+        "medioPct": 0.149
       },
       "fuera": {
         "ops": 4,
         "aciertos": 25,
-        "netoPct": -4.17,
-        "medioPct": -1.042
+        "netoPct": -11.37,
+        "medioPct": -2.842
       }
     },
     "SOLUSDT": {
       "total": {
         "ops": 3,
         "aciertos": 66.7,
-        "netoPct": 10.89,
-        "medioPct": 3.631
+        "netoPct": 5.17,
+        "medioPct": 1.723
       },
       "dentro": {
         "ops": 1,
         "aciertos": 100,
-        "netoPct": 0.9,
-        "medioPct": 0.897
+        "netoPct": 1.24,
+        "medioPct": 1.24
       },
       "fuera": {
         "ops": 2,
         "aciertos": 50,
-        "netoPct": 10,
-        "medioPct": 4.999
+        "netoPct": 3.93,
+        "medioPct": 1.965
       }
     },
     "BNBUSDT": {
@@ -85,78 +85,78 @@
       "total": {
         "ops": 6,
         "aciertos": 33.3,
-        "netoPct": -5.27,
-        "medioPct": -0.878
+        "netoPct": -5.67,
+        "medioPct": -0.945
       },
       "dentro": {
         "ops": 4,
         "aciertos": 50,
-        "netoPct": -0.03,
-        "medioPct": -0.007
+        "netoPct": -0.02,
+        "medioPct": -0.005
       },
       "fuera": {
         "ops": 2,
         "aciertos": 0,
-        "netoPct": -5.24,
-        "medioPct": -2.621
+        "netoPct": -5.65,
+        "medioPct": -2.826
       }
     },
     "ADAUSDT": {
       "total": {
         "ops": 3,
-        "aciertos": 100,
-        "netoPct": 22.67,
-        "medioPct": 7.557
+        "aciertos": 33.3,
+        "netoPct": 5.48,
+        "medioPct": 1.828
       },
       "dentro": {
         "ops": 0
       },
       "fuera": {
         "ops": 3,
-        "aciertos": 100,
-        "netoPct": 22.67,
-        "medioPct": 7.557
+        "aciertos": 33.3,
+        "netoPct": 5.48,
+        "medioPct": 1.828
       }
     },
     "DOGEUSDT": {
       "total": {
         "ops": 4,
-        "aciertos": 75,
-        "netoPct": 4.99,
-        "medioPct": 1.246
+        "aciertos": 100,
+        "netoPct": 6.93,
+        "medioPct": 1.734
       },
       "dentro": {
         "ops": 2,
-        "aciertos": 50,
-        "netoPct": 0.63,
-        "medioPct": 0.314
+        "aciertos": 100,
+        "netoPct": 1.93,
+        "medioPct": 0.966
       },
       "fuera": {
         "ops": 2,
         "aciertos": 100,
-        "netoPct": 4.36,
-        "medioPct": 2.179
+        "netoPct": 5,
+        "medioPct": 2.501
       }
     }
   },
   "agregado": {
     "total": {
       "ops": 29,
-      "aciertos": 51.7,
-      "netoPct": 30.76,
-      "medioPct": 1.061
+      "aciertos": 48.3,
+      "netoPct": -1.15,
+      "medioPct": -0.04
     },
     "dentro": {
       "ops": 13,
-      "aciertos": 46.2,
-      "netoPct": 0.11,
-      "medioPct": 0.008
+      "aciertos": 53.8,
+      "netoPct": 2.64,
+      "medioPct": 0.203
     },
     "fuera": {
       "ops": 16,
-      "aciertos": 56.3,
-      "netoPct": 30.66,
-      "medioPct": 1.916
+      "aciertos": 43.8,
+      "netoPct": -3.79,
+      "medioPct": -0.237
     }
   }
 }

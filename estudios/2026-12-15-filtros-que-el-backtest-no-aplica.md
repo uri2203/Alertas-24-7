@@ -131,3 +131,60 @@ estará ajustado al ruido.
 **Conclusión operativa: no hay ventaja demostrada.** Lo único que puede
 resolverlo es la validación hacia delante en papel, con el sistema completo,
 dejándola correr los meses que haga falta.
+
+---
+
+# ACTUALIZACIÓN 2: medido lo que el sistema HACE, el resultado es negativo
+
+Siguiendo el barrido aparecieron dos regalos más que el backtest se hacía a sí
+mismo, y los dos estaban en la salida de la operación:
+
+## 1. Un stop móvil que el sistema no ejecuta
+
+`trailingStop` existe **solo en el backtester**. Cero apariciones en
+`tracker.js`, en `sim-trading.js` y en `scanner.js`. La alerta que recibes lleva
+stop, objetivo 1 y objetivo 2 — y ninguna instrucción de ir moviendo el stop.
+
+Medido: cerraba **7 de 29 operaciones (24%)** y aportaba **+9,15%** de un
++30,76% total.
+
+## 2. El doble de tiempo
+
+| | Horizonte |
+|---|---|
+| Backtester | **48 h** |
+| `tracker.js` (`HORIZONTE_MS`) | 24 h |
+| Cuenta de papel | 24 h |
+
+El backtest le daba a cada operación el doble de tiempo para salir bien. El
+cierre por tiempo resolvía 12 de 29 operaciones (41%).
+
+## El viaje del número
+
+Fuera de muestra, 7 pares, umbral 60, costos incluidos:
+
+| Qué se mide | Ops | Neto |
+|---|---:|---:|
+| 1. Sin filtros, con trailing, 48 h | 30 | **+48,12%** |
+| 2. Con los filtros de producción | 16 | **+30,66%** |
+| 3. Sin trailing y con horizonte 24 h | 16 | **−3,79%** |
+
+**La fila 3 es lo que el sistema hace.** Dentro de muestra queda en +2,64% (13
+ops, 53,8% aciertos) y fuera en **−3,79%** (16 ops, 43,8% aciertos).
+
+El `+48%` no era una ventaja: era la suma de tres cosas que el sistema no hace
+— ignorar sus propios filtros, mover un stop que nadie mueve y aguantar la
+operación el doble de tiempo.
+
+## Qué queda en pie
+
+- **No hay ventaja demostrada. La medida honesta es negativa.**
+- Con 16 operaciones fuera de muestra tampoco se demuestra lo contrario: no es
+  "el sistema pierde", es "no hay nada que sostenga que gana".
+- Recalibrar el umbral contra esta medición sería ajustar al ruido: 13
+  operaciones dentro de muestra no dan para elegir nada.
+- El trailing se puede volver a activar con `TRAILING=1` y el horizonte con
+  `HORIZONTE_HORAS`, pero entonces lo que se mide no es el producto. Si el
+  trailing parece buena idea, el camino es **implementarlo en el sistema real**
+  (tracker, papel y el texto de la alerta) y volver a medir, no dejarlo
+  encendido solo en el backtest.
