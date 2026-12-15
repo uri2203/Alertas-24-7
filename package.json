@@ -7,7 +7,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node server.js",
-    "test": "node --test engine/signals.test.js engine/fiabilidad.test.js"
+    "test": "node --test \"engine/**/*.test.js\""
   },
   "dependencies": {
     "cors": "^2.8.5",
@@ -16,5 +16,7 @@
     "express-rate-limit": "^7.1.4",
     "helmet": "^7.1.0"
   },
-  "engines": { "node": ">=18.0.0" }
+  "engines": {
+    "node": ">=18.0.0"
+  }
 }

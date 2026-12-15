@@ -4,6 +4,7 @@
 // ═══════════════════════════════════════════════════════════════
 import { detectNews, newsSLTPAdjustment } from './news.js';
 import { scoreSignal, TF_CONFIG, TF_PARENT } from './signals.js';
+import { etiquetar } from './etiquetas.js';
 import { sendTelegram, buildAlertMessage }    from './telegram.js';
 import { trackSignal, evaluatePending }       from './tracker.js';
 import { detectRegime, regimeScoreAdjustment } from './regime.js';
@@ -271,12 +272,14 @@ async function trainMLClassifier(config) {
         const WINDOW = 200;
         for (let i = WINDOW; i < candles.length - 50; i += 10) {
           const window = candles.slice(0, i + 1);
-          // OJO: aqui los ejemplos de entrenamiento se generan con scoreSignal, que
-          // NO es el motor que decide las alertas (ese es decidirSenal, en
-          // engine/decision.js): el agente aprende de setups de un motor y luego
-          // filtra los de otro. No se unifico porque con el umbral de produccion (70)
-          // decidirSenal da CERO señales y el entrenamiento quedaria vacio. Es una
-          // decision de producto, no un arreglo.
+          // Los ejemplos los GENERA scoreSignal, no decidirSenal, y es a proposito:
+          // decidirSenal con el umbral de produccion (60) da ~52 señales en 200
+          // dias con los 7 pares, muy pocas para entrenar nada. scoreSignal hace
+          // de cantera y propone muchos mas setups candidatos.
+          // Lo que SI se unifico es la PREGUNTA: antes se etiquetaba con stop y
+          // objetivo simetricos a 2xATR (R:R 1:1) cuando el sistema opera a
+          // R:R 2,46, asi que el 27,9% de las etiquetas estaban mal y el agente
+          // creia que se gana el 50,1% de las veces cuando es el 25,0%.
           const sig = await scoreSignal(window, tf, TF_CONFIG);
           if (!sig || sig.signal === 'WAIT') continue;
 
@@ -284,32 +287,14 @@ async function trainMLClassifier(config) {
           if (!features) continue;
 
           const entryPrice = candles[i].close;
-          const atr = sig.atr || 1;
           const future = candles.slice(i + 1, i + 51);
           if (future.length < 10) continue;
 
-          let won = false;
-          const sl = sig.signal === 'LONG' ? entryPrice - atr * 2 : entryPrice + atr * 2;
-          const tp = sig.signal === 'LONG' ? entryPrice + atr * 2 : entryPrice - atr * 2;
+          // Etiquetado con los niveles y los costos REALES del sistema.
+          const etq = etiquetar(sig, window, entryPrice, future);
+          if (!etq) continue;
 
-          for (const fc of future) {
-            if (sig.signal === 'LONG') {
-              if (fc.low <= sl) { won = false; break; }
-              if (fc.high >= tp) { won = true; break; }
-            } else {
-              if (fc.high >= sl) { won = false; break; }
-              if (fc.low <= tp) { won = true; break; }
-            }
-          }
-          if (!future.some(fc =>
-            (sig.signal === 'LONG' && (fc.low <= sl || fc.high >= tp)) ||
-            (sig.signal === 'SHORT' && (fc.high >= sl || fc.low <= tp))
-          )) {
-            const lastPrice = future[future.length - 1].close;
-            won = sig.signal === 'LONG' ? lastPrice > entryPrice : lastPrice < entryPrice;
-          }
-
-          trainData.push({ features, label: won ? 1 : 0 });
+          trainData.push({ features, label: etq.gano ? 1 : 0 });
           totalSamples++;
         }
         await new Promise(r => setTimeout(r, 300));
@@ -348,46 +333,25 @@ async function trainMLClassifier(config) {
           const WINDOW = 200;
           for (let i = WINDOW; i < candles.length - 50; i += 10) {
             const window = candles.slice(0, i + 1);
-            // OJO: aqui los ejemplos de entrenamiento se generan con scoreSignal, que
-          // NO es el motor que decide las alertas (ese es decidirSenal, en
-          // engine/decision.js): el agente aprende de setups de un motor y luego
-          // filtra los de otro. No se unifico porque con el umbral de produccion (70)
-          // decidirSenal da CERO señales y el entrenamiento quedaria vacio. Es una
-          // decision de producto, no un arreglo.
+            // Igual que en el bucle de ML: scoreSignal hace de cantera de setups,
+            // pero la etiqueta usa los niveles y los costos REALES del sistema.
           const sig = await scoreSignal(window, tf, TF_CONFIG);
             if (!sig || sig.signal === 'WAIT') continue;
 
             const entryPrice = candles[i].close;
-            const atr = sig.atr || 1;
             const future = candles.slice(i + 1, i + 51);
             if (future.length < 10) continue;
 
-            let won = false;
-            const sl = sig.signal === 'LONG' ? entryPrice - atr * 2 : entryPrice + atr * 2;
-            const tp = sig.signal === 'LONG' ? entryPrice + atr * 2 : entryPrice - atr * 2;
-
-            for (const fc of future) {
-              if (sig.signal === 'LONG') {
-                if (fc.low <= sl) { won = false; break; }
-                if (fc.high >= tp) { won = true; break; }
-              } else {
-                if (fc.high >= sl) { won = false; break; }
-                if (fc.low <= tp) { won = true; break; }
-              }
-            }
-            if (!future.some(fc =>
-              (sig.signal === 'LONG' && (fc.low <= sl || fc.high >= tp)) ||
-              (sig.signal === 'SHORT' && (fc.high >= sl || fc.low <= tp))
-            )) {
-              const lastPrice = future[future.length - 1].close;
-              won = sig.signal === 'LONG' ? lastPrice > entryPrice : lastPrice < entryPrice;
-            }
+            // Etiquetado con los niveles y los costos REALES del sistema.
+            const etq = etiquetar(sig, window, entryPrice, future);
+            if (!etq) continue;
 
             allTrades.push({
               sym, tf,
               entryTime: candles[i].time,
-              result: won ? 'WIN' : 'LOSS',
-              pnl: won ? 0.02 : -0.01,
+              result: etq.gano ? 'WIN' : 'LOSS',
+              // Antes: 0.02 / -0.01 fijos, inventados. Ahora el neto medido.
+              pnl: etq.neto,
             });
           }
           await new Promise(r => setTimeout(r, 300));
