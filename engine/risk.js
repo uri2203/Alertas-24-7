@@ -129,21 +129,39 @@ export function checkMaxDrawdown(equity, peakEquity, maxDDPct = 0.15) {
 }
 
 // ── TRAILING STOP ───────────────────────────────────────────────
-export function calcTrailingStop(entryPrice, currentPrice, signal, atr, trailPct = 0.02) {
-  if (!atr || !currentPrice) return null;
-  const isUp = signal === 'LONG';
+// ── STOP MOVIL (TRAILING) ────────────────────────────────────
+// LA unica implementacion. Antes habia dos: esta, que no usaba nadie, y otra
+// escrita a mano dentro del backtester, que SI corria y que el sistema real no
+// ejecutaba nunca. El resultado era que el backtest cobraba las ganancias de un
+// gesto que nadie hacia.
+//
+// Reglas, deliberadamente pesimistas:
+//   - No se activa hasta que la operacion gana TRAILING_ACTIVACION (1%).
+//   - Se coloca a TRAILING_DISTANCIA_ATR (1,5) veces el ATR del precio.
+//   - NUNCA retrocede: solo puede mejorar.
+//   - Quien la llama debe invocarla con velas CERRADAS. El stop nuevo rige a
+//     partir de la vela siguiente, nunca dentro de la que lo genero: en vivo
+//     nadie mueve una orden a mitad de vela.
+export const TRAILING_ACTIVACION     = 0.01;
+export const TRAILING_DISTANCIA_ATR  = 1.5;
 
-  // Trail basado en ATR (más dinámico que % fijo)
-  const trailDist = atr * 1.5;
+export function nivelTrailing({ entrada, precioActual, signal, atr, stopActual = null }) {
+  if (!(atr > 0) || !(precioActual > 0) || !(entrada > 0)) return stopActual;
 
-  if (isUp) {
-    const trail = currentPrice - trailDist;
-    return trail > entryPrice - atr * 2 ? trail : null; // Solo activar si hay ganancia
-  } else {
-    const trail = currentPrice + trailDist;
-    return trail < entryPrice + atr * 2 ? trail : null;
-  }
+  const esLargo  = signal === 'LONG';
+  const ganancia = esLargo
+    ? (precioActual - entrada) / entrada
+    : (entrada - precioActual) / entrada;
+
+  if (ganancia < TRAILING_ACTIVACION) return stopActual;
+
+  const distancia = atr * TRAILING_DISTANCIA_ATR;
+  const candidato = esLargo ? precioActual - distancia : precioActual + distancia;
+
+  if (stopActual == null) return candidato;
+  return esLargo ? Math.max(stopActual, candidato) : Math.min(stopActual, candidato);
 }
+
 
 // ── EXPECTANCIA (EDGE) ──────────────────────────────────────────
 // Calcula la expectancia por trade: cuánto esperas ganar en promedio

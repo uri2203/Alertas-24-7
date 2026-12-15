@@ -69,6 +69,12 @@ export function buildAlertMessage(sym, tf, sig) {
     : '';
 
   // ML
+  // Un stop movil que no se avisa no existe: el usuario opera a mano y nadie
+  // le dice que mueva la orden. Sin este aviso el trailing solo existe en el backtest.
+  const trailingLine = sig.atr > 0
+    ? `\n🔒 <i>Stop movil activo: si la operacion gana mas de un 1% te aviso para que muevas el stop. Mientras no llegue aviso, dejalo donde esta.</i>\n`
+    : '';
+
   const mlLine = sig.mlConfidence
     ? `\n🤖 <b>ML:</b> ${(sig.mlConfidence * 100).toFixed(0)}% confianza`
     : '';
@@ -85,8 +91,26 @@ ${qualityEmoji} <b>Calidad:</b> ${esc(sig.quality?.toUpperCase())} (${sig.score}
   • Target 2: <code>${fp(sig.t2)}</code>
   • R:R:      <code>${esc(sig.rr || '—')}</code>
   • ATR(14):  <code>${fp(sig.atr)}</code>
-
+${trailingLine}
 ⚠️ <i>Sistema automático v8.0 ELITE HUNTER. Valida siempre.</i>`;
+}
+
+// ── AVISO DE STOP MOVIL ──────────────────────────────────────────
+// Sin este mensaje el stop movil no existe fuera del backtest: el usuario opera
+// a mano y nadie le dice que mueva la orden.
+export function buildTrailingMessage(a) {
+  const fp = n => (n == null ? '—' : String(n));
+  const dir = a.signal === 'LONG' ? 'sube' : 'baja';
+  return `🔒 <b>MOVER STOP</b> — ${a.sym} ${a.signal}
+
+  • Stop nuevo:  <code>${fp(a.nivel)}</code>
+  • Stop viejo:  <code>${fp(a.anterior)}</code>
+  • Entrada:     <code>${fp(a.entrada)}</code>
+
+Ve al exchange y ${dir} tu stop a <code>${fp(a.nivel)}</code>.
+Con eso la operación ya no puede acabar en pérdida: deja asegurado un ${a.aseguradoPct}%.
+
+<i>Si no lo mueves, la operación sigue con el stop viejo y este aviso no cuenta.</i>`;
 }
 
 const TELEGRAM_TIMEOUT_MS = 10 * 1000;

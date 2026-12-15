@@ -8,6 +8,12 @@ import { join } from 'path';
 // La misma funcion que usa el tracker para decidir el resultado: una sola.
 import { recorrerCamino } from './tracker.js';
 
+// Cada cuanto se puede mover la orden en la vida real, por marco de entrada.
+const MS_POR_TF = {
+  '15m': 15 * 60 * 1000, '30m': 30 * 60 * 1000, '1h': 60 * 60 * 1000,
+  '4h': 4 * 60 * 60 * 1000, '1d': 24 * 60 * 60 * 1000,
+};
+
 // SIM_DATA_DIR permite apuntar a otra carpeta: sin eso, las pruebas escribirian
 // sobre la cuenta de papel de verdad.
 const DATA_DIR  = process.env.SIM_DATA_DIR || join(process.cwd(), 'data');
@@ -70,7 +76,7 @@ function saveTrades() {
 }
 
 // ── ABRIR TRADE SIMULADO ────────────────────────────────────
-export function openSimTrade({ sym, tf, direction, entryPrice, score, quality, reasons, agentConfidence, newsScore, regime, stopLoss, takeProfit, riskReward }) {
+export function openSimTrade({ sym, tf, direction, entryPrice, score, quality, reasons, agentConfidence, newsScore, regime, stopLoss, takeProfit, riskReward, atr }) {
   const id = `SIM-${Date.now()}-${Math.random().toString(36).substr(2, 6)}`;
 
   // Position sizing: 2% de riesgo por operacion.
@@ -107,6 +113,9 @@ export function openSimTrade({ sym, tf, direction, entryPrice, score, quality, r
     regime: regime || 'unknown',
     stopLoss: stopLoss || null,
     takeProfit: takeProfit || null,
+    // Hace falta para el stop movil: sin ATR no hay trailing, y antes no se guardaba.
+    atr: atr > 0 ? atr : null,
+    stopActual: stopLoss || null,   // el stop VIGENTE, que el trailing va subiendo
     riskReward: riskReward || null,
     // Se llena al cerrar
     exitPrice: null,
@@ -207,15 +216,21 @@ export async function evaluateSimTrades(fetchCandlesFn) {
       const camino = (todas || []).filter(c => c.time * 1000 >= inicio);
       if (!camino.length) continue;
 
+      // MS_POR_TF da el ritmo al que se puede mover la orden de verdad.
+      const ritmo = MS_POR_TF[trade.tf] || 4 * 60 * 60 * 1000;
       const salida = recorrerCamino(
-        { signal: trade.direction, sl: trade.stopLoss, t1: trade.takeProfit },
+        { signal: trade.direction, sl: trade.stopLoss, t1: trade.takeProfit,
+          entry: trade.entryPrice, atr: trade.atr },
         camino,
+        { trailing: trade.atr > 0, trailingCadaMs: ritmo },
       );
 
       if (salida) {
         closeSimTrade(trade.id, {
           exitPrice:  salida.precio,
-          exitReason: salida.motivo === 'SL' ? 'stop_loss' : 'take_profit',
+          exitReason: salida.motivo === 'SL'       ? 'stop_loss'
+                    : salida.motivo === 'TRAILING' ? 'trailing_stop'
+                    : 'take_profit',
         });
         closedCount++;
         continue;

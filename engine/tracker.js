@@ -8,6 +8,7 @@ import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
 import { liveLearn } from './agent.js';
 import { closeTrade } from './journal.js';
+import { nivelTrailing } from './risk.js';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR  = join(__dirname, '..', 'data');
@@ -85,15 +86,66 @@ export async function trackSignal(sym, tf, sig, isDivergence = false, extra = {}
 // se asume el stop (criterio conservador, el mismo del backtester).
 const HORIZONTE_MS = 24 * 60 * 60 * 1000;
 
-export function recorrerCamino(rec, velas) {
+// Un stop movil que no se avisa no existe: el usuario opera a mano. Solo se
+// avisa cuando el nivel mejora al menos esto respecto a lo ya avisado, para no
+// mandarle un mensaje por cada centimo.
+const MARGEN_AVISO = 0.003;   // 0,3%
+export const MS_POR_TF_TRACKER = {
+  '15m': 15 * 60 * 1000, '30m': 30 * 60 * 1000, '1h': 60 * 60 * 1000,
+  '4h': 4 * 60 * 60 * 1000, '1d': 24 * 60 * 60 * 1000,
+};
+
+// Devuelve el aviso que habria que mandar, o null. Pura: no toca el registro.
+export function avisoDeTrailing(rec, velas) {
+  const entrada = rec.entry ?? rec.entryPrice;
+  if (!(rec.atr > 0) || !(entrada > 0) || !velas?.length) return null;
+
   const esLargo = rec.signal === 'LONG';
-  const sl = rec.sl, t1 = rec.t1;
-  if (!sl && !t1) return null;              // registro viejo sin niveles
+  const ritmo   = MS_POR_TF_TRACKER[rec.tf] || 4 * 60 * 60 * 1000;
+  let sl = rec.sl, ultimo = 0;
   for (const c of velas) {
+    if ((c.time * 1000 - ultimo) < ritmo) continue;
+    const nuevo = nivelTrailing({ entrada, precioActual: c.close, signal: rec.signal, atr: rec.atr, stopActual: sl });
+    if (nuevo !== sl) { sl = nuevo; ultimo = c.time * 1000; }
+  }
+  if (sl === rec.sl) return null;                       // nunca llego a activarse
+
+  const yaAvisado = rec.stopAvisado ?? rec.sl;
+  const mejora = esLargo ? (sl - yaAvisado) / yaAvisado : (yaAvisado - sl) / yaAvisado;
+  if (!(mejora >= MARGEN_AVISO)) return null;           // no ha mejorado lo bastante
+
+  const aseguradoPct = (esLargo ? (sl - entrada) / entrada : (entrada - sl) / entrada) * 100;
+  return { sym: rec.sym, signal: rec.signal, nivel: sl, anterior: yaAvisado, entrada, aseguradoPct: +aseguradoPct.toFixed(2) };
+}
+
+// opciones.trailing: mover el stop a favor segun avanza el precio. Se actualiza
+// SOLO al cierre de cada vela y rige desde la siguiente, que es el ritmo al que
+// una persona puede reaccionar de verdad.
+// trailingCadaMs: cada cuanto se permite MOVER el stop. El camino se recorre con
+// velas de 5m, pero mover la orden cada 5 minutos no lo hace ningun humano: quien
+// llama pasa aqui la duracion de su marco de entrada (4h -> cada 4h). 0 = en cada
+// vela, que es lo que puede hacer un backtest que itera sobre el propio marco.
+export function recorrerCamino(rec, velas, { trailing = false, trailingCadaMs = 0 } = {}) {
+  const esLargo = rec.signal === 'LONG';
+  const slInicial = rec.sl, t1 = rec.t1;
+  if (!slInicial && !t1) return null;        // registro viejo sin niveles
+
+  let sl = slInicial;
+  let ultimoAjuste = 0;
+  const entrada = rec.entry ?? rec.entryPrice;
+  const mueve = trailing && rec.atr > 0 && entrada > 0;
+
+  for (const c of velas) {
+    // Se evalua el stop VIGENTE: el que dejo la vela anterior, no esta.
     const tocaSL = sl && (esLargo ? c.low  <= sl : c.high >= sl);
     const tocaTP = t1 && (esLargo ? c.high >= t1 : c.low  <= t1);
-    if (tocaSL) return { precio: sl, motivo: 'SL',  time: c.time };
+    if (tocaSL) return { precio: sl, motivo: sl === slInicial ? 'SL' : 'TRAILING', time: c.time };
     if (tocaTP) return { precio: t1, motivo: 'TP1', time: c.time };
+
+    if (mueve && (c.time * 1000 - ultimoAjuste) >= trailingCadaMs) {
+      const nuevo = nivelTrailing({ entrada, precioActual: c.close, signal: rec.signal, atr: rec.atr, stopActual: sl });
+      if (nuevo !== sl) { sl = nuevo; ultimoAjuste = c.time * 1000; }
+    }
   }
   return null;                               // sigue abierta
 }
@@ -103,6 +155,7 @@ export async function evaluatePending(fetchCandlesFn) {
   if (!signals.length) return;
 
   let   modified = false;
+  const avisos   = [];
   const now      = Date.now();
 
   for (const rec of signals) {
@@ -127,7 +180,16 @@ export async function evaluatePending(fetchCandlesFn) {
       salida = { precio: ultima.close, motivo: 'TIEMPO', time: ultima.time };
       metodo = rec.sl || rec.t1 ? 'tiempo' : 'sin_niveles';
     }
-    if (!salida) continue;                   // sigue abierta: nada que registrar aun
+    if (!salida) {
+      // Sigue abierta. Lo unico que puede hacer falta es decirle que suba el stop.
+      const aviso = avisoDeTrailing(rec, velas);
+      if (aviso) {
+        rec.stopAvisado = aviso.nivel;
+        modified = true;
+        avisos.push(aviso);
+      }
+      continue;
+    }
 
     const ref = rec.entryPrice || rec.entry;
     if (!ref) continue;
@@ -168,6 +230,7 @@ export async function evaluatePending(fetchCandlesFn) {
     writeSignals(signals);
     console.log(`[TRACKER] 📊 Resultados actualizados.`);
   }
+  return avisos;   // quien llama decide si los manda por Telegram
 }
 
 // ── CIERRE UNICO: APRENDIZAJE + DIARIO ──────────────────────────

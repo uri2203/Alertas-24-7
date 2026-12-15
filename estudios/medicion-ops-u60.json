@@ -2,7 +2,7 @@
   "tf": "4h",
   "velas": 1200,
   "umbral": 60,
-  "generado": "2026-12-15T15:01:24.025Z",
+  "generado": "2026-12-15T15:18:51.409Z",
   "pares": {
     "BTCUSDT": {
       "total": {
@@ -28,14 +28,14 @@
       "total": {
         "ops": 7,
         "aciertos": 28.6,
-        "netoPct": -10.92,
-        "medioPct": -1.56
+        "netoPct": -10.58,
+        "medioPct": -1.511
       },
       "dentro": {
         "ops": 3,
         "aciertos": 33.3,
-        "netoPct": 0.45,
-        "medioPct": 0.149
+        "netoPct": 0.79,
+        "medioPct": 0.263
       },
       "fuera": {
         "ops": 4,
@@ -143,14 +143,14 @@
     "total": {
       "ops": 29,
       "aciertos": 48.3,
-      "netoPct": -1.15,
-      "medioPct": -0.04
+      "netoPct": -0.81,
+      "medioPct": -0.028
     },
     "dentro": {
       "ops": 13,
       "aciertos": 53.8,
-      "netoPct": 2.64,
-      "medioPct": 0.203
+      "netoPct": 2.98,
+      "medioPct": 0.229
     },
     "fuera": {
       "ops": 16,

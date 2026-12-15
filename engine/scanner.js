@@ -7,6 +7,7 @@ import { scoreSignal, TF_CONFIG, TF_PARENT } from './signals.js';
 import { etiquetar } from './etiquetas.js';
 import { sendTelegram, buildAlertMessage }    from './telegram.js';
 import { trackSignal, evaluatePending }       from './tracker.js';
+import { buildTrailingMessage }               from './telegram.js';
 import { detectRegime, regimeScoreAdjustment } from './regime.js';
 import { extractFeatures, LogisticClassifier } from './ml.js';
 import { calcPositionSize, kellyFraction } from './risk.js';
@@ -475,13 +476,36 @@ async function autoOptimize(config) {
 }
 
 // ── CICLO DE ESCANEO ─────────────────────────────────────────────
+// evaluatePending devuelve los avisos de stop movil. Mandarlos es lo que hace
+// que el trailing exista fuera del backtest: el usuario opera a mano, y si nadie
+// le dice que mueva la orden, el stop se queda donde estaba.
+async function evaluarYAvisar(config) {
+  let avisos = [];
+  try {
+    avisos = await evaluatePending(fetchCandles) || [];
+  } catch (e) {
+    console.error('[TRACKER] fallo al evaluar pendientes: ' + e.message);
+    return;
+  }
+  for (const a of avisos) {
+    try {
+      const envio = await sendTelegram(config.telegram.token, config.telegram.chatId, buildTrailingMessage(a));
+      console.log(envio && envio.ok
+        ? '[TRAILING] Aviso enviado: ' + a.sym + ' ' + a.signal + ' stop -> ' + a.nivel
+        : '[TRAILING] No se pudo avisar de ' + a.sym + ': ' + (envio && envio.error));
+    } catch (e) {
+      console.error('[TRAILING] fallo al avisar de ' + a.sym + ': ' + e.message);
+    }
+  }
+}
+
 async function runCycle(config) {
   if (STATE.isScanning) return;
 
   if (STATE.paused) {
     STATE.session = 'Pausado';
     console.log('[SCANNER] Pausado - evaluando resultados pendientes...');
-    await evaluatePending(fetchCandles).catch(() => {});
+    await evaluarYAvisar(config);
     await evaluateSimTrades(fetchCandles).catch(() => {});
     return;
   }
@@ -490,7 +514,7 @@ async function runCycle(config) {
   STATE.session = session ? session.name : 'Fuera de horario';
   if (!session) {
     console.log('[SCANNER] Fuera de horario.');
-    await evaluatePending(fetchCandles).catch(() => {});
+    await evaluarYAvisar(config);
     await evaluateSimTrades(fetchCandles).catch(() => {});
     return;
   }
@@ -840,6 +864,7 @@ async function runCycle(config) {
         stopLoss: sig.sl,
         takeProfit: sig.t1,
         riskReward: sig.rr,
+        atr: sig.atr,              // sin esto la cuenta de papel no puede mover el stop
       });
     } catch (e) {
       console.error(`[PAPEL] no se pudo abrir la operacion de ${sym}: ${e.message}`);
@@ -904,7 +929,7 @@ async function runCycle(config) {
   const removed = before - Object.keys(STATE.signals).length;
   if (removed > 0) console.log(`   ${removed} señal(es) vencida(s) eliminada(s).`);
 
-  await evaluatePending(fetchCandles).catch(() => {});
+  await evaluarYAvisar(config);
   await evaluateSimTrades(fetchCandles).catch(() => {});
 
   const structInfo = ` | Struct: ${STATE.structure.elite} elite, ${STATE.structure.strong} strong, ${STATE.structure.filtered} filtradas`;
