@@ -154,3 +154,13 @@ va a remontar, sí.
 
 Arreglar un fallo real sí se puede, y debe anotarse aquí con la fecha. Pero
 cualquier cambio que afecte a **qué señales salen** reinicia el contador.
+
+
+---
+
+> **AVISO AÑADIDO EL MISMO DÍA.** Este pre-registro estima *una señal cada 7
+> días* a partir del histórico medido con **marco de entrada de 4h**. Pero
+> producción entra en **diario** (
+> sobre ). Mientras no se resuelva eso, **el calendario de esta
+> validación no es fiable** y los parámetros congelados describen un sistema
+> distinto del que corre. Ver .
