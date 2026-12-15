@@ -299,7 +299,11 @@ export function timeFactorScore(symbol, candles) {
 
 // ── MAPA COMPLETO DE CICLOS ──────────────────────────────────
 export function fullCycleMap(symbol, candles) {
-  const now = new Date();
+  // Mismo criterio que timeFactorScore: la fecha sale de la ULTIMA VELA, no del
+  // reloj. Si no, en un backtest este mapa estampa la estacionalidad de hoy
+  // sobre datos de hace meses, y el resultado cambia segun cuando lo ejecutes.
+  const ultima = candles?.[candles.length - 1];
+  const now = ultima?.time ? new Date(ultima.time * 1000) : new Date();
   const mxHour = parseInt(now.toLocaleString('es-MX', {
     timeZone: 'America/Mexico_City',
     hour: 'numeric',

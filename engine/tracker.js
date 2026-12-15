@@ -137,6 +137,9 @@ export async function evaluatePending(fetchCandlesFn) {
 
     rec.exitPrice  = salida.precio;
     rec.exitReason = salida.motivo;
+    // La hora del nivel tocado, no la de este ciclo: el escaner puede tardar
+    // horas en mirar, y el diario debe coincidir con las velas.
+    rec.exitTime   = salida.time;
     rec.pnlPct     = +(pnl * 100).toFixed(3);
     rec.metodo     = metodo;
     rec.horasHastaSalida = +horas.toFixed(2);
@@ -186,7 +189,7 @@ function cerrarUnaVez(rec, pnl, resultado) {
     if (rec.journalId) {
       closeTrade(rec.journalId, {
         exitPrice:  rec.exitPrice,
-        exitTime:   new Date().toISOString(),
+        exitTime:   rec.exitTime ? new Date(rec.exitTime * 1000).toISOString() : new Date().toISOString(),
         exitReason: rec.exitReason,
       });
     }
