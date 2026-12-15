@@ -43,3 +43,15 @@ test('el diario de produccion no tiene operaciones de prueba', () => {
   assert.equal(falsos.length, 0,
     `el diario real tiene ${falsos.length} operaciones de prueba: ${[...new Set(falsos.map(t => t.sym))].join(', ')}`);
 });
+
+// ── maquinaria que se ejecuta y nadie lee ────────────────────────
+test('si el optimizador vuelve a encenderse, que sea porque alguien lee sus pesos', () => {
+  const fuente = lee('scanner.js');
+  const llamadas = (fuente.match(/getOptimizedWeights\(/g) || []).length;
+  const esDefinicion = /function getOptimizedWeights\(/.test(fuente) ? 1 : 0;
+  const encendidoPorDefecto = /OPTIMIZADOR_ACTIVO\s*=\s*process\.env\.OPTIMIZADOR\s*!==/.test(fuente);
+  if (llamadas <= esDefinicion) {
+    assert.ok(!encendidoPorDefecto,
+      'el optimizador no puede correr por defecto mientras getOptimizedWeights no la llame nadie');
+  }
+});

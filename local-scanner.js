@@ -23,7 +23,7 @@
 //  que usan el servidor y el backtester, con el mismo umbral y los mismos
 //  datos. Si algun dia cambias el criterio, cambia aqui tambien.
 // ═══════════════════════════════════════════════════════════════
-import { fetchCandles, PRECIO_EN_VIVO } from './engine/scanner.js';
+import { fetchCandles, PRECIO_EN_VIVO, MARCO_ENTRADA } from './engine/scanner.js';
 import { decidirSenal, UMBRAL_PRODUCCION } from './engine/decision.js';
 import { sendTelegram, buildAlertMessage } from './engine/telegram.js';
 import { existsSync } from 'node:fs';
@@ -71,11 +71,16 @@ async function runCycle() {
         continue;
       }
 
-      const marcoEntrada = Object.keys(velasPorTF).pop();
+      // MARCO_ENTRADA, el mismo que produccion. Esto estaba cogiendo la ultima
+      // clave del objeto, que con los marcos 1h, 4h, 1d es el DIARIO: el escaner
+      // local habria seguido entrando en diario cuando produccion ya entra en 4h,
+      // que es exactamente la divergencia que se acaba de arreglar.
+      const marcoEntrada = velasPorTF[MARCO_ENTRADA] ? MARCO_ENTRADA : Object.keys(velasPorTF).pop();
       const precio = PRECIO_EN_VIVO[sym] ?? velasPorTF[marcoEntrada].at(-1).close;
 
       const d = decidirSenal({
         velasPorTF,
+        marcoEntrada,
         sym,
         umbralMin: UMBRAL_PRODUCCION,
         scoreMinimo: UMBRAL_PRODUCCION,

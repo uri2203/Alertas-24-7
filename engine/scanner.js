@@ -77,6 +77,21 @@ const TECHO_SCORE = 95;
 const ANTI_CONTRA_MS = 2 * 60 * 60 * 1000; // 2 horas (bajado de 4h)
 const OPT_RETRAIN_MS = 6 * 60 * 60 * 1000;
 
+// El optimizador genetico esta APAGADO, y no por capricho:
+//   - Su resultado NO LO LEE NADIE. getOptimizedWeights() esta definida en este
+//     mismo archivo y tiene CERO llamadas en todo el repo. Los pesos se calculan,
+//     se guardan en opt-all.json, se recargan al arrancar... y ahi se quedan.
+//   - Y aunque se leyeran, optimizan para OTRA cosa: calcFitness cierra las
+//     operaciones a las 48 VELAS (8 dias en 4h) y el sistema cierra a las 48
+//     HORAS (12 velas). Estaria afinando parametros para un sistema que aguanta
+//     cuatro veces mas.
+//   - Cuesta: cada 6 h, 4 pares x 2 marcos, 1000 velas por tanda y un genetico de
+//     popSize 15 x 10 generaciones; unas 840.000 evaluaciones de vela por ronda.
+// Apagarlo NO cambia ni una señal, precisamente porque nadie usaba su salida.
+// Con OPTIMIZADOR=1 vuelve a correr, pero antes de eso habria que cablear los
+// pesos Y alinear el horizonte de calcFitness.
+const OPTIMIZADOR_ACTIVO = process.env.OPTIMIZADOR === '1';
+
 // ═══ CONFIGURACIÓN DE CALIDAD ══════════════════════════════════
 const MIN_QUALITY = 'strong';  // 'elite' (85+) o 'strong' (70+)
 // 60 = p99 de la distribucion del score MEDIDA SOLO en el tramo dentro de muestra
@@ -989,7 +1004,7 @@ export async function startScanner(config) {
     }
 
     // Auto-optimizar si no hay parametros guardados
-    if (Object.keys(STATE.optimizedParams).length === 0) {
+    if (OPTIMIZADOR_ACTIVO && Object.keys(STATE.optimizedParams).length === 0) {
       try {
         await autoOptimize(config);
       } catch (e) {
@@ -1008,7 +1023,11 @@ export async function startScanner(config) {
   setInterval(ciclo, CICLO_MS); // Cada 15 minutos (calidad > cantidad)
 
   // Re-optimizar cada 6 horas
-  setInterval(() => autoOptimize(config).catch(e => console.error('[OPT] Error:', e.message)), OPT_RETRAIN_MS);
+  if (OPTIMIZADOR_ACTIVO) {
+    setInterval(() => autoOptimize(config).catch(e => console.error('[OPT] Error:', e.message)), OPT_RETRAIN_MS);
+  } else {
+    console.log('[OPT] Optimizador apagado: su salida no la lee nadie (getOptimizedWeights tiene 0 llamadas).');
+  }
 }
 
 // ── SALUD DEL ESCANER (para /ping) ───────────────────────────────
