@@ -7,7 +7,15 @@
 import { existsSync, readFileSync, writeFileSync, mkdirSync } from 'fs';
 import { join } from 'path';
 
-const DATA_DIR = join(process.cwd(), 'data');
+// JOURNAL_DATA_DIR, igual que SIM_DATA_DIR y TRACKER_DATA_DIR. Sin esto las
+// pruebas escribian en el diario DE PRODUCCION: habia 380 operaciones inventadas
+// (pares JNLBTC, JNLWIN1, JNLSHT...) y cero reales, y getJournalStats devolvia un
+// 60% de aciertos de mentira. Peor: el escaner saca su umbral de entrada de ahi
+// (umbralAdaptativo(winRate, totalTrades)), asi que correr las pruebas podia
+// recalibrar el sistema en vivo. Con esos numeros no lo movia -el 60% cae en la
+// banda neutra-, pero con un 75% habria bajado el umbral a 55 y con un 45% lo
+// habria subido a 65.
+const DATA_DIR = process.env.JOURNAL_DATA_DIR || join(process.cwd(), 'data');
 const JOURNAL_FILE = join(DATA_DIR, 'trade-journal.json');
 
 // Asegurar que existe el directorio

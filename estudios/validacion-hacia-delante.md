@@ -77,3 +77,80 @@ Quién está obligado a operar en tu contra cuando la condición aparece. Si el
 papel confirma, habrá que buscar esa respuesta antes de poner dinero: una
 ventaja sin mecanismo que la explique es una racha hasta que se demuestre lo
 contrario.
+
+---
+
+# PRE-REGISTRO — 2026-12-15
+
+Esto se escribe **antes** de ver un solo resultado, y es lo que impide
+reinterpretar la prueba después. Si algo de esto cambia durante la validación,
+**el contador vuelve a cero**.
+
+## Lo que se valida
+
+Código: commit `b9b4d4e` de la rama `fix/fiabilidad-24-7`.
+
+| Parámetro | Valor congelado |
+|---|---|
+| Pares | BTC, ETH, SOL, BNB, XRP, ADA, DOGE (USDT) |
+| Marcos | 1h, 4h, 1d |
+| Umbral | 60 |
+| Horizonte | 48 h |
+| Stop móvil | activo (1%, 1,5×ATR, una vez por vela del marco) |
+| Costos | 0,1% por lado (0,2% ida y vuelta) |
+| Enfriamiento | 4 h por par y dirección |
+
+## La hipótesis, dicha sin adornos
+
+**Hipótesis nula: el sistema no tiene ventaja.** Es lo que dice toda la
+medición hecha hasta hoy: dentro de muestra +0,11%, y fuera de muestra el 74%
+del resultado viene de un solo par en tres operaciones.
+
+La validación no existe para confirmar que funciona. Existe para darle a la
+hipótesis nula la oportunidad de ser rechazada con datos que nadie ha visto
+todavía.
+
+## Cuánto va a tardar (esto importa)
+
+Medido sobre el histórico: **29 operaciones en 200 días** con los 7 pares, o sea
+**una señal cada 7 días** aproximadamente.
+
+| Operaciones | Tiempo estimado |
+|---:|---|
+| 10 | ~2,5 meses |
+| 20 | ~5 meses |
+| 30 | ~7 meses |
+
+No hay atajo. Bajar el umbral para tener más señales **invalida la prueba**,
+porque entonces se valida otro sistema.
+
+## El criterio, decidido ahora
+
+**Mínimo para emitir cualquier veredicto: 20 operaciones cerradas.** Por debajo
+de eso no se dice nada, ni bueno ni malo.
+
+Con 20 operaciones cerradas, se considera que hay indicio de ventaja **solo si
+se cumplen las tres**:
+
+1. Neto acumulado **positivo** después de costos.
+2. Quitando el par que más aporta, **sigue positivo** (la prueba de
+   concentración, que es la que ha tumbado todos los números hasta ahora).
+3. Al menos **4 pares distintos** han aportado alguna operación ganadora.
+
+Si no se cumplen las tres: **no hay ventaja demostrada**, y el sistema no pasa a
+dinero real. No es un resultado a medias ni algo que se arregle "afinando".
+
+## Interruptor de parada
+
+Si el neto acumulado cae por debajo de **−10%** antes de las 20 operaciones, se
+para y se revisa. Perder no es el problema; perder mientras se insiste en que
+va a remontar, sí.
+
+## Lo que NO se puede tocar durante la validación
+
+- El umbral, los pares, los marcos, el horizonte ni los objetivos.
+- La regla del stop móvil.
+- Nada de "quitar la operación rara de ADA porque fue un caso aislado".
+
+Arreglar un fallo real sí se puede, y debe anotarse aquí con la fecha. Pero
+cualquier cambio que afecte a **qué señales salen** reinicia el contador.

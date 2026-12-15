@@ -291,7 +291,13 @@ import { analyzeFundingRate, analyzeOpenInterest, analyzeLongShortRatio, funding
 import { analyzeMultiTF, complementaryIndicators, structureScore } from './confluence.js';
 import { detectNews, NEWS_REWARDS, newsPositionSize, newsSLTPAdjustment } from './news.js';
 import { checkPortfolioRisk, registerPosition, registerPositionClose, checkEmergencyStop, getPortfolioSummary, resetPortfolio } from './portfolio.js';
-import { logTrade, closeTrade, getJournalStats, getRecentTrades, getErrorAnalysis, getLessonsLearned } from './journal.js';
+// El diario de las pruebas va a una carpeta temporal: antes estas mismas pruebas
+// escribian 380 operaciones falsas en data/trade-journal.json, el de produccion.
+import { mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+process.env.JOURNAL_DATA_DIR = mkdtempSync(join(tmpdir(), 'jnl-'));
+const { logTrade, closeTrade, getJournalStats, getRecentTrades, getErrorAnalysis, getLessonsLearned } = await import('./journal.js');
 import { liveLearn, liveLearnSkip, getAgentLiveStatus } from './agent.js';
 
 // ── RISK MODULE ──────────────────────────────────────────────────
