@@ -168,6 +168,21 @@ function getSession() {
   return null;
 }
 
+// ── ENFRIAMIENTO ─────────────────────────────────────────────────
+// alertCooldown se ESCRIBIA, se guardaba en disco y se restauraba al
+// reiniciar... y no se leia en ningun sitio: el filtro no existia. Hasta habia
+// un arreglo para que sobreviviera a los reinicios del plan gratuito, de un
+// filtro que no filtraba. Esto es la puerta que faltaba.
+export const ENFRIAMIENTO_POR_DEFECTO_MS = 4 * 60 * 60 * 1000;
+
+export function enEnfriamiento(registro, sym, direccion, ahora, ms = ENFRIAMIENTO_POR_DEFECTO_MS) {
+  const ultima = registro?.[`${sym}-${direccion}`];
+  if (!ultima) return { bloqueado: false, restanMs: 0 };
+  const transcurrido = ahora - ultima;
+  if (transcurrido >= ms) return { bloqueado: false, restanMs: 0 };
+  return { bloqueado: true, restanMs: ms - transcurrido };
+}
+
 // ── FILTRO ANTI-CONTRADICCION ────────────────────────────────────
 function isContradicted(sym, dir) {
   const last = lastDirSent[sym];
@@ -609,6 +624,17 @@ async function runCycle(config) {
         const last = lastDirSent[sym];
         const restMin = Math.ceil((ANTI_CONTRA_MS - (Date.now() - last.time)) / 60000);
         console.log(`   [ANTI-CONTRA] ${sym} ${structResult.direction} bloqueado (espera ${restMin} min)`);
+        continue;
+      }
+
+      // Enfriamiento: no repetir el mismo par y la misma direccion.
+      // session.cooldownMs tambien estaba muerto; ahora se usa.
+      const enfr = enEnfriamiento(
+        alertCooldown, sym, structResult.direction, Date.now(),
+        session?.cooldownMs ?? ENFRIAMIENTO_POR_DEFECTO_MS,
+      );
+      if (enfr.bloqueado) {
+        console.log(`   [ENFRIAMIENTO] ${sym} ${structResult.direction} bloqueado (espera ${Math.ceil(enfr.restanMs / 60000)} min)`);
         continue;
       }
 

@@ -7,7 +7,8 @@ import { TF_PARENT } from './signals.js';
 // Las MISMAS puertas que rodean a la decision en vivo. Sin ellas el backtest
 // mide un sistema que no existe: contaba operaciones que produccion no manda.
 import { checkSpread, checkTimeFilter, checkInvalidation } from './structure.js';
-import { fetchCandles } from './scanner.js';
+// enEnfriamiento es LA MISMA funcion que usa el escaner: no se reimplementa.
+import { fetchCandles, enEnfriamiento, ENFRIAMIENTO_POR_DEFECTO_MS } from './scanner.js';
 import { writeFileSync, existsSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
 import { fileURLToPath } from 'url';
@@ -99,9 +100,8 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
   let regimeBlocked = 0;
   // Rechazos de los filtros de produccion, para poder decir cuanto se llevan.
   const filtrados = { spread: 0, hora: 0, invalidacion: 0, enfriamiento: 0, contradiccion: 0 };
-  // Enfriamiento y anti-contradiccion: el escaner usa 4 h y 2 h.
-  const ENFRIAMIENTO_MS = 4 * 60 * 60 * 1000;
-  const ANTI_CONTRA_MS  = 2 * 60 * 60 * 1000;
+  // El enfriamiento sale de la constante del escaner; anti-contradiccion, 2 h.
+  const ANTI_CONTRA_MS = 2 * 60 * 60 * 1000;
   const ultimaAlerta = {};   // sym-direccion -> ms
   const ultimaDir    = {};   // sym -> { dir, ms }
   let regimeStats = { trending: 0, ranging: 0, volatile: 0 };
@@ -307,12 +307,11 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
           filtrados.contradiccion++; continue;
         }
 
-        // ═══ Puerta 5: enfriamiento ═══
-        const clave = `${symbol}-${decision.direccion}`;
-        if (ultimaAlerta[clave] && ahoraMs - ultimaAlerta[clave] < ENFRIAMIENTO_MS) {
+        // ═══ Puerta 5: enfriamiento (la misma funcion que el escaner) ═══
+        if (enEnfriamiento(ultimaAlerta, symbol, decision.direccion, ahoraMs, ENFRIAMIENTO_POR_DEFECTO_MS).bloqueado) {
           filtrados.enfriamiento++; continue;
         }
-        ultimaAlerta[clave] = ahoraMs;
+        ultimaAlerta[`${symbol}-${decision.direccion}`] = ahoraMs;
         ultimaDir[symbol]   = { dir: decision.direccion, ms: ahoraMs };
       }
 
