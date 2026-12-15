@@ -348,8 +348,12 @@ async function trainMLClassifier(config) {
     const y = trainData.map(d => d.label);
     mlClassifier.train(X, y, 300, 0.01);
     STATE.ml.trained = true;
-    const accuracy = mlClassifier.evaluate(X, y);
-    console.log(`[ML] Entrenado con ${totalSamples} muestras. Accuracy: ${(accuracy * 100).toFixed(1)}%`);
+    // OJO con este numero: evaluate() mide sobre LAS MISMAS X,y del entrenamiento.
+    // No es validacion, es memoria. Se dice tal cual para que nadie lo lea como
+    // una medida de calidad.
+    const aciertoEnSusDatos = mlClassifier.evaluate(X, y);
+    console.log(`[ML] Entrenado con ${totalSamples} muestras. Acierto sobre SUS PROPIOS datos: ${(aciertoEnSusDatos * 100).toFixed(1)}% (no es validacion).`);
+    console.log('[ML] Sus predicciones NO las consume nadie: scoreSignal solo las usa si se le pasa opts.mlClassifier, y nadie se lo pasa.');
   } else {
     console.log(`[ML] Insuficientes muestras (${totalSamples}). ML desactivado.`);
   }
@@ -560,7 +564,7 @@ async function runCycle(config) {
   const journalStats = getJournalStats();
   const adaptiveMinScore = umbralAdaptativo(journalStats.winRate, journalStats.totalTrades);
 
-  console.log(`\n[SCAN #${STATE.scanCount}] Sesion: ${session.name} | Calidad>=${adaptiveMinScore}/100 | ML: ${STATE.ml.trained ? 'ON' : 'OFF'} | WinRate: ${journalStats.winRate || 0}%`);
+  console.log(`\n[SCAN #${STATE.scanCount}] Sesion: ${session.name} | Calidad>=${adaptiveMinScore}/100 | ML: ${STATE.ml.trained ? 'entrenado (sin usar)' : 'OFF'} | WinRate: ${journalStats.winRate || 0}%`);
 
   const activeThisCycle = new Set();
   sentThisCycle.clear();

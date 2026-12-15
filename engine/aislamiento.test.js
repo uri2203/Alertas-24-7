@@ -55,3 +55,23 @@ test('si el optimizador vuelve a encenderse, que sea porque alguien lee sus peso
       'el optimizador no puede correr por defecto mientras getOptimizedWeights no la llame nadie');
   }
 });
+
+test('el ML no puede anunciarse como ON mientras nadie consuma sus predicciones', () => {
+  const scanner = lee('scanner.js');
+  const signals = lee('signals.js');
+  // La unica puerta que usa el clasificador es scoreSignal, y solo si se le pasa.
+  const usaElClasificador = /opts\.mlClassifier/.test(signals);
+  const alguienLoPasa = /mlClassifier\s*[,:]/.test(scanner.replace(/let mlClassifier[^\n]*\n/, ''));
+  if (usaElClasificador && !alguienLoPasa) {
+    assert.ok(!/ML: \$\{STATE\.ml\.trained \? 'ON'/.test(scanner),
+      'el log no puede decir ML: ON si ninguna decision consume el clasificador');
+  }
+});
+
+test('el acierto del ML no se presenta como validacion', () => {
+  const scanner = lee('scanner.js');
+  if (/mlClassifier\.evaluate\(X, y\)/.test(scanner)) {
+    assert.ok(/no es validacion/.test(scanner),
+      'evaluate(X, y) mide sobre los datos de entrenamiento: hay que decirlo');
+  }
+});
