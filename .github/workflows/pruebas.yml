@@ -1,0 +1,63 @@
+name: pruebas
+
+# Hasta ahora el repo no tenia NINGUNA comprobacion automatica: las pruebas solo
+# se ejecutaban a mano. Eso vacia de sentido a los guardias del propio repo (el
+# que vigila que las pruebas no escriban en el diario de produccion, el que
+# impide que la alerta anuncie ajustes que nadie aplica, el que comprueba que el
+# marco de entrada se pide y no se adivina). Un guardia que nadie ejecuta es
+# justo lo que llevamos semanas quitando del sistema: existe, parece que
+# protege, y no protege.
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  pruebas:
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        # El script de pruebas usa un glob ("engine/**/*.test.js") y eso en
+        # `node --test` solo funciona desde Node 21, aunque package.json diga
+        # >=18 (eso describe la app, no las pruebas). Apuntar a la carpeta en vez
+        # de al glob tampoco vale: en Node 26 `node --test engine/` intenta
+        # cargar la carpeta como modulo y revienta. Por eso aqui se fijan
+        # versiones donde el glob SI funciona.
+        node: ['22', '24']
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - run: npm ci
+
+      - name: Ejecutar las pruebas
+        shell: bash
+        run: |
+          set -o pipefail
+          npm test 2>&1 | tee salida.txt
+
+      - name: Comprobar que de verdad se ejecutaron
+        shell: bash
+        # Un CI que ejecuta cero pruebas y sale en verde es PEOR que no tener
+        # CI: da una garantia falsa. Si el glob dejara de encontrar los
+        # archivos, el paso anterior saldria en verde sin haber probado nada.
+        # Esto lo caza.
+        run: |
+          pasadas=$(awk '/ pass [0-9]+$/ {p=$NF} END {print p+0}' salida.txt)
+          fallos=$(awk '/ fail [0-9]+$/ {f=$NF} END {print f+0}' salida.txt)
+          echo "pruebas en verde: $pasadas | en rojo: $fallos"
+          if [ "$pasadas" -lt 200 ]; then
+            echo "::error::Solo se ejecutaron $pasadas pruebas y deberian ser mas de 200."
+            echo "::error::Lo mas probable es que el glob de 'npm test' no funcione en Node ${{ matrix.node }}."
+            exit 1
+          fi
