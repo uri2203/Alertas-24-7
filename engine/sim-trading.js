@@ -43,7 +43,11 @@ function defaultAccount() {
 function loadAccount() {
   try {
     if (existsSync(ACCOUNT_FILE)) return JSON.parse(readFileSync(ACCOUNT_FILE, 'utf8'));
-  } catch (_) {}
+  } catch (e) {
+    // Que no exista es normal. Que exista y no se pueda leer es perder la
+    // cuenta entera en silencio, y la validacion dura meses.
+    console.error(`[PAPEL] ${ACCOUNT_FILE} existe pero no se pudo leer (${e.message}). Se empieza de cero: copia el archivo antes de que se sobreescriba.`);
+  }
   return defaultAccount();
 }
 
@@ -55,7 +59,9 @@ function saveAccount() {
 function loadTrades() {
   try {
     if (existsSync(TRADES_FILE)) return JSON.parse(readFileSync(TRADES_FILE, 'utf8'));
-  } catch (_) {}
+  } catch (e) {
+    console.error(`[PAPEL] ${TRADES_FILE} existe pero no se pudo leer (${e.message}). Se pierde el historial de operaciones: copia el archivo antes de que se sobreescriba.`);
+  }
   return [];
 }
 
@@ -223,7 +229,9 @@ export async function evaluateSimTrades(fetchCandlesFn) {
         });
         closedCount++;
       }
-    } catch (_) {}
+    } catch (e) {
+      console.error(`[PAPEL] no se pudo evaluar ${trade.sym}: ${e.message}`);
+    }
   }
 
   return closedCount;
@@ -243,10 +251,6 @@ export function getSimStatus() {
   const closed = trades.filter(t => t.status === 'CLOSED');
   const open   = trades.filter(t => t.status === 'OPEN');
 
-  // Calcular equity = balance + unrealized P&L de posiciones abiertas
-  // (sin precio actual, usamos entry como approx)
-  const unrealizedPnL = 0;
-
   return {
     account: {
       initialBalance: account.initialBalance,
@@ -264,7 +268,14 @@ export function getSimStatus() {
       losses: account.totalLosses,
       breakeven: account.totalBreakeven,
       winRate: account.totalTrades > 0 ? +((account.totalWins / account.totalTrades) * 100).toFixed(1) : 0,
-      profitFactor: account.totalLosses > 0 ? +(account.totalWins / Math.max(1, account.totalLosses)).toFixed(2) : 0,
+      // profitFactor es dinero ganado / dinero perdido. Antes dividia el NUMERO
+      // de ganadoras entre el de perdedoras: con 3 ganancias de 1 dolar y 2
+      // perdidas de 500 informaba 1,5 (rentable) con la cuenta a -997.
+      profitFactor: +(() => {
+        const ganado  = closed.filter(t => t.pnl > 0).reduce((s, t) => s + t.pnl, 0);
+        const perdido = Math.abs(closed.filter(t => t.pnl < 0).reduce((s, t) => s + t.pnl, 0));
+        return perdido > 0 ? ganado / perdido : 0;
+      })().toFixed(2),
       avgWin: account.totalWins > 0 ? +(closed.filter(t => t.result === 'WIN').reduce((s, t) => s + t.pnl, 0) / account.totalWins).toFixed(2) : 0,
       avgLoss: account.totalLosses > 0 ? +(closed.filter(t => t.result === 'LOSS').reduce((s, t) => s + t.pnl, 0) / account.totalLosses).toFixed(2) : 0,
     },

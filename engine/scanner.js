@@ -106,7 +106,9 @@ function loadOptimizedParams() {
         console.log(`[OPT] Cargados ${Object.keys(STATE.optimizedParams).length} conjuntos de parametros optimizados`);
       }
     }
-  } catch {}
+  } catch (e) {
+    console.error(`[OPT] no se pudieron cargar los parametros optimizados: ${e.message}`);
+  }
 }
 
 function getOptimizedWeights(sym, tf) {
@@ -298,7 +300,9 @@ async function trainMLClassifier(config) {
           totalSamples++;
         }
         await new Promise(r => setTimeout(r, 300));
-      } catch (e) { /* skip */ }
+      } catch (e) {
+        console.error(`[ML] ${sym} ${tf}: ${e.message}`);
+      }
     }
   }
 
@@ -355,7 +359,9 @@ async function trainMLClassifier(config) {
             });
           }
           await new Promise(r => setTimeout(r, 300));
-        } catch {}
+        } catch (e) {
+          console.error(`[RL] ${sym} ${tf}: ${e.message}`);
+        }
       }
     }
 
@@ -446,7 +452,9 @@ async function autoOptimize(config) {
       timestamp: new Date().toISOString(),
     }, null, 2), 'utf8');
     console.log(`[OPT] Parametros guardados en opt-all.json`);
-  } catch {}
+  } catch (e) {
+    console.error(`[OPT] no se pudieron guardar los parametros: ${e.message}`);
+  }
 
   console.log(`[OPT] Auto-optimizacion completada: ${STATE.optimizer.optimized} conjuntos`);
 }
@@ -789,7 +797,11 @@ async function runCycle(config) {
         positionSize: agentSizing?.multiplier || 1,
         riskReward: sig.rr,
       });
-    } catch (_) {}
+    } catch (e) {
+      // Si el diario falla en silencio, la validacion mide un subconjunto
+      // sesgado y nunca lo sabremos.
+      console.error(`[DIARIO] no se pudo anotar ${sym} ${entryTF}: ${e.message}`);
+    }
 
     // ═══ SIM TRADING: Ejecutar trade simulado ═════════════════
     try {
@@ -809,7 +821,9 @@ async function runCycle(config) {
         takeProfit: sig.t1,
         riskReward: sig.rr,
       });
-    } catch (_) {}
+    } catch (e) {
+      console.error(`[PAPEL] no se pudo abrir la operacion de ${sym}: ${e.message}`);
+    }
 
     // Track
     trackSignal(sym, entryTF, sig, false, {
@@ -888,7 +902,9 @@ async function runCycle(config) {
     try {
       const qTablePath = join(DATA_DIR, 'agent-qtable.json');
       writeFileSync(qTablePath, JSON.stringify(exportQTable()), 'utf8');
-    } catch {}
+    } catch (e) {
+      console.error(`[RL] no se pudo guardar la Q-table: ${e.message}`);
+    }
   }
 
   } finally {

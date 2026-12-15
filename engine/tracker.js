@@ -178,7 +178,9 @@ function cerrarUnaVez(rec, pnl, resultado) {
       result:     resultado,
       newsScore:  rec.newsScore || 0,
     });
-  } catch (_) {}
+  } catch (e) {
+    console.error(`[APRENDIZAJE] no se pudo aprender de ${rec.sym}: ${e.message}`);
+  }
 
   try {
     if (rec.journalId) {
@@ -188,7 +190,9 @@ function cerrarUnaVez(rec, pnl, resultado) {
         exitReason: rec.exitReason,
       });
     }
-  } catch (_) {}
+  } catch (e) {
+    console.error(`[DIARIO] no se pudo cerrar ${rec.sym}: ${e.message}`);
+  }
 }
 
 // ── ESTADÍSTICAS ──────────────────────────────────────────────────

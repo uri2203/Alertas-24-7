@@ -143,7 +143,11 @@ function loadJournal() {
     if (existsSync(JOURNAL_FILE)) {
       return JSON.parse(readFileSync(JOURNAL_FILE, 'utf8'));
     }
-  } catch (e) { /* ignore */ }
+  } catch (e) {
+    // Que no exista es normal el primer dia. Que exista y no se pueda leer
+    // significa empezar de cero perdiendo todo el historial: eso se grita.
+    console.error(`[DIARIO] ${JOURNAL_FILE} existe pero no se pudo leer (${e.message}). Se empieza en blanco: haz copia del archivo antes de que se sobreescriba.`);
+  }
 
   return {
     trades: [],

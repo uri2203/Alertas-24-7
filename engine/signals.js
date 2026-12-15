@@ -703,7 +703,10 @@ export async function scoreSignal(candles, tf, TF_CONFIG, candidateMayorCandles 
         else if (regimeData.regime === 'volatile') regimeBonus = -weights.regime * 0.3;
         score += regimeBonus;
       }
-    } catch {}
+    } catch (e) {
+      // Sin esto el score sale sin su componente de regimen y nadie lo nota.
+      console.error(`[SCORE] fallo el bonus de regimen: ${e.message}`);
+    }
 
     // ── 13. ML CONFIDENCE BONUS (NUEVO v8.0) ───────────────────
     let mlBonus = 0;
@@ -719,7 +722,9 @@ export async function scoreSignal(candles, tf, TF_CONFIG, candidateMayorCandles 
           else if (mlConfidence < 0.45) mlBonus = -weights.mlConf * 0.5; // Penalización
           score += mlBonus;
         }
-      } catch {}
+      } catch (e) {
+        console.error(`[SCORE] fallo el bonus de ML: ${e.message}`);
+      }
     }
 
     // ── FILTRO ML: bloquear si prob < 0.45 ─────────────────────

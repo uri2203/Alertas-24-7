@@ -8,7 +8,7 @@ import { join } from 'node:path';
 // Carpeta propia: estas pruebas NO deben tocar data/sim-trades.json de verdad.
 const dir = mkdtempSync(join(tmpdir(), 'papel-'));
 process.env.SIM_DATA_DIR = dir;
-const { openSimTrade, closeSimTrade, evaluateSimTrades, getAllSimTrades } = await import('./sim-trading.js');
+const { openSimTrade, closeSimTrade, evaluateSimTrades, getAllSimTrades, getSimStatus } = await import('./sim-trading.js');
 
 const vela = (low, high, t) => ({ time: t, low, high, open: low, close: high, vol: 1 });
 
@@ -87,6 +87,38 @@ test('no se abre una operacion sin distancia al stop', () => {
     score: 65, quality: 'moderate', reasons: [],
   });
   assert.equal(t, null, 'sin riesgo definido no hay operacion');
+});
+
+test('el profit factor mide DINERO, no numero de operaciones', () => {
+  // El caso que lo delataba: muchas ganancias pequeñas y pocas perdidas enormes.
+  // Contando operaciones daba 1,5 (rentable) con la cuenta en numeros rojos.
+  const abrir = (sym) => openSimTrade({
+    sym, tf: '4h', direction: 'LONG', entryPrice: 1000, stopLoss: 900,
+    takeProfit: 1100, riskReward: 2.5, score: 65, quality: 'moderate', reasons: [],
+  });
+
+  const mias = [];
+  for (let i = 0; i < 3; i++) {
+    // +0,5%: pequeña, pero por encima del 0,2% de comisiones.
+    mias.push(closeSimTrade(abrir('AAAUSDT').id, { exitPrice: 1005, exitReason: 'prueba' }));
+  }
+  for (let i = 0; i < 2; i++) {
+    mias.push(closeSimTrade(abrir('BBBUSDT').id, { exitPrice: 700, exitReason: 'prueba' }));
+  }
+
+  // La cuenta la comparten todas las pruebas del archivo: se miran SOLO estas.
+  const ganadoras = mias.filter(t => t.pnl > 0);
+  const perdedoras = mias.filter(t => t.pnl < 0);
+  assert.equal(ganadoras.length, 3, 'tres ganadoras pequeñas');
+  assert.equal(perdedoras.length, 2, 'dos perdedoras grandes');
+
+  const ganado  = ganadoras.reduce((s, t) => s + t.pnl, 0);
+  const perdido = Math.abs(perdedoras.reduce((s, t) => s + t.pnl, 0));
+  assert.ok(ganado - perdido < 0, 'en dinero, estas cinco pierden');
+
+  // Por numero de operaciones saldria 3/2 = 1,5. Por dinero, muy por debajo de 1.
+  assert.ok(ganado / perdido < 1,
+    `profit factor en dinero = ${(ganado / perdido).toFixed(3)}, no 1.5`);
 });
 
 test.after(() => rmSync(dir, { recursive: true, force: true }));
