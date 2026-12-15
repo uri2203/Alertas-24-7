@@ -535,7 +535,7 @@ async function runCycle(config) {
       }
 
       // ═══ FILTRO 3: DYNAMIC SCORE (volatilidad) ════════════════
-      const dynamicScore = getDynamicMinScore(adaptiveMinScore, candlesByTF[entryTF]);
+      const dynamicScore = getDynamicMinScore(adaptiveMinScore, candlesByTF[entryTF], PISO_SCORE);
 
       // ═══ LA DECISION (compartida con el backtester) ════════════
       // Antes esta cadena vivia aqui dentro y el backtester tenia OTRA distinta
