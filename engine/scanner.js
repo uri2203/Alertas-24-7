@@ -167,13 +167,10 @@ export function umbralAdaptativo(winRate, totalTrades) {
 // Object.keys(candlesByTF).pop(), o sea del orden de config.tfs.
 export const MARCO_ENTRADA = process.env.MARCO_ENTRADA || '4h';
 
-const CORR_GROUPS = [
-  ['BTCUSDT'],
-  ['ETHUSDT'],
-  ['SOLUSDT', 'BNBUSDT', 'ADAUSDT', 'DOGEUSDT', 'XRPUSDT'],
-  ['LINKUSDT', 'AVAXUSDT', 'DOTUSDT', 'MATICUSDT', 'LTCUSDT', 'UNIUSDT', 'NEARUSDT'],
-];
-const sentThisCycle = new Map();
+// CORR_GROUPS y sentThisCycle se han ido con el filtro por orden de llegada.
+// La correlacion la mide analyzeCorrelation() con una matriz de verdad, en vez
+// de con grupos escritos a mano.
+
 
 // ── SESION ACTIVA ────────────────────────────────────────────────
 function getSession() {
@@ -567,7 +564,6 @@ async function runCycle(config) {
   console.log(`\n[SCAN #${STATE.scanCount}] Sesion: ${session.name} | Calidad>=${adaptiveMinScore}/100 | ML: ${STATE.ml.trained ? 'entrenado (sin usar)' : 'OFF'} | WinRate: ${journalStats.winRate || 0}%`);
 
   const activeThisCycle = new Set();
-  sentThisCycle.clear();
 
   // ═══ CANDIDATOS DEL CICLO (para best-of-cycle) ════════════════
   let candidates = [];
@@ -691,17 +687,18 @@ async function runCycle(config) {
         continue;
       }
 
-      // Correlación
-      const group = CORR_GROUPS.find(g => g.includes(sym)) || [sym];
-      const groupKey = group.sort().join('-');
-      const existing = sentThisCycle.get(groupKey);
-      if (existing && existing.dir === structResult.direction) {
-        if (structResult.score - existing.score < 10) {
-          console.log(`   [CORR] ${sym} descartada, ${existing.sym} ya tiene ${existing.dir} (${existing.score} vs ${structResult.score})`);
-          continue;
-        }
-      }
-      sentThisCycle.set(groupKey, { dir: structResult.direction, score: structResult.score, sym });
+      // La correlacion NO se filtra aqui. Habia un filtro que se quedaba con el
+      // PRIMER par del grupo que se procesaba y tiraba los siguientes salvo que
+      // superaran por 10 puntos. Pero las alertas se eligen DESPUES, ordenando
+      // candidates por puntuacion, asi que descartaba por ORDEN DE LLEGADA antes
+      // de que el mejor llegara a la lista. Medido: el 2026-11-13 mandaba SOL (70)
+      // y tiraba ADA (74). Pasaba poco -2 momentos de 233 tenian dos señales del
+      // grupo en la misma direccion- pero era un fallo de verdad.
+      //
+      // Quien filtra es analyzeCorrelation() -> detectRedundantSignals(), que ya
+      // estaba y lo hace bien: misma direccion + correlacion MEDIDA > 0.8, y se
+      // queda la de MAYOR puntuacion. Ademas trabaja sobre la lista completa y
+      // despues de los ajustes de score, que el filtro de aqui ni veia.
 
       // RL Agent — MODO ELITE HUNTER
       STATE.agent.decisions++;
