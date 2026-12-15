@@ -160,7 +160,7 @@ cualquier cambio que afecte a **qué señales salen** reinicia el contador.
 
 > **AVISO AÑADIDO EL MISMO DÍA.** Este pre-registro estima *una señal cada 7
 > días* a partir del histórico medido con **marco de entrada de 4h**. Pero
-> producción entra en **diario** (
-> sobre ). Mientras no se resuelva eso, **el calendario de esta
+> producción entra en **diario**: `entryTF = Object.keys(candlesByTF).pop()`
+> sobre `[1h, 4h, 1d]`. Mientras no se resuelva eso, **el calendario de esta
 > validación no es fiable** y los parámetros congelados describen un sistema
-> distinto del que corre. Ver .
+> distinto del que corre. Ver `2026-12-15-marco-de-entrada.md`.
