@@ -42,10 +42,19 @@ export function buildAlertMessage(sym, tf, sig) {
     ? `\n🎯 <b>Conviction:</b> ${esc(sizing.label)} (${sizing.multiplier}x)`
     : '';
 
-  // SL/TP adjustment for news
+  // Aviso de pico de volatilidad.
+  // ANTES decia: "News SL/TP: ATR 1.2x SL / 3.0x TP", justo al lado del Stop. Y
+  // era MENTIRA: newsSLTPAdjustment() devuelve esos multiplicadores, el escaner
+  // los guarda en sig.newsSLAdjustment... y NADIE los aplica a sl, t1 ni t2. Los
+  // niveles impresos eran los normales. Medido: pasaria en el 14,22% de las
+  // velas, o sea en 1 de cada 7 alertas.
+  // Ahora se dice lo unico cierto: que se detecto el pico. Aplicar los
+  // multiplicadores cambiaria los niveles de 1 de cada 7 alertas, y el backtest
+  // no modela nada de esto (cero referencias a noticias): es una decision de
+  // producto que exige medirse antes.
   const newsAdj = sig.newsSLAdjustment;
   const newsAdjLine = newsAdj
-    ? `\n⚡ <b>News SL/TP:</b> ${esc(newsAdj.label)}`
+    ? `\n⚡ <b>Pico de volatilidad</b> (${esc(newsAdj.reason === 'EXTREME_NEWS' ? 'fuerte' : 'moderado')}). Los niveles de abajo NO llevan ajuste por esto.`
     : '';
 
   // Macro

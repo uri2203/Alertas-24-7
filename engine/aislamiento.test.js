@@ -75,3 +75,14 @@ test('el acierto del ML no se presenta como validacion', () => {
       'evaluate(X, y) mide sobre los datos de entrenamiento: hay que decirlo');
   }
 });
+
+test('la alerta no anuncia multiplicadores de noticia que nadie aplica', () => {
+  const scanner  = lee('scanner.js');
+  const telegram = lee('telegram.js');
+  // ¿Alguien aplica los multiplicadores a los niveles?
+  const seAplican = /(slMultiplier|tpMultiplier)/.test(scanner);
+  if (!seAplican) {
+    assert.ok(!/newsAdj\.label/.test(telegram),
+      'newsAdj.label dice "ATR 1.2x SL / 3.0x TP"; no se puede imprimir si nadie lo aplica');
+  }
+});
