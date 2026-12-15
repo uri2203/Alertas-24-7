@@ -62,3 +62,51 @@ el filtro de spread descarta 5 de 7 pares en cada ciclo, las señales serán
 bastante más raras que una por semana.
 
 Hasta que se decida 1 o 2, el calendario de la validación no se puede estimar.
+
+---
+
+# RESUELTO: producción entra en 4h
+
+Se eligió la opción 1. Y el arreglo no es "cambiar el orden de `config.tfs`" —eso
+sería volver a depender del orden de inserción, que es justo el fallo. El marco
+de entrada **se pide, no se adivina**:
+
+```js
+export const MARCO_ENTRADA = process.env.MARCO_ENTRADA || '4h';
+const entryTF = candlesByTF[MARCO_ENTRADA] ? MARCO_ENTRADA : Object.keys(candlesByTF).pop();
+```
+
+Y `decidirSenal` acepta ahora `marcoEntrada`, porque **tocar solo el escáner no
+habría servido de nada**: la decisión elegía su propio marco igual, con
+`marcos[marcos.length - 1]`. Si no se le pide, mantiene el comportamiento viejo,
+así que no rompe a quien llame sin el parámetro. El backtester también lo pide
+explícito (`marcoEntrada: tf`).
+
+## Comprobado en un ciclo real
+
+| | Antes (entrada 1d) | Ahora (entrada 4h) |
+|---|---|---|
+| Bloqueos por spread | **5 de 7 pares** (3,1%–5,8%) | **ninguno** |
+| Pares que llegan a estructura | 2 | **7** |
+| WinRate que imprime | 60% (inventado) | 0% (real) |
+
+El filtro de spread ya no descarta casi todo, porque mide recorridos de 4h y no
+de un día entero.
+
+Y los números del backtest **no se han movido** (+0,11% dentro, +30,66% fuera),
+que es lo que debía pasar: ahí `.pop()` ya devolvía el marco probado, así que el
+cambio es puro refactor.
+
+## Lo que queda cojo, medido
+
+Producción pasa **tres** marcos (1h, 4h, 1d) y el backtest **dos** (4h, 1d), los
+dos entrando ya en 4h. Medido sobre 490 puntos:
+
+- Misma decisión: **99,0%** (485 de 490).
+- Distinta: **1,0%** (5), y **siempre en la misma dirección**: con tres marcos el
+  sistema emite menos. Cero casos en que tres emita y dos no.
+
+O sea que el backtest es un **poco optimista en número de señales**: hay señales
+que él toma y producción se saltaría. Son todas SHORT en los ejemplos. Es un
+residuo pequeño y conocido, no una divergencia de fondo — pero conviene
+recordarlo al leer cualquier conteo de operaciones.

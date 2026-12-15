@@ -33,11 +33,16 @@ export const UMBRAL_PRODUCCION = 60;
  * @param {number=} p.precioEntrada precio a usar como entrada; por defecto el ultimo cierre
  * @returns {{ok:boolean, motivo:string, ...}}
  */
-export function decidirSenal({ velasPorTF, sym, umbralMin, precioEntrada = null, scoreMinimo = UMBRAL_PRODUCCION }) {
+export function decidirSenal({ velasPorTF, sym, umbralMin, precioEntrada = null, scoreMinimo = UMBRAL_PRODUCCION, marcoEntrada = null }) {
   const marcos = Object.keys(velasPorTF || {});
   if (marcos.length < 2) return { ok: false, motivo: 'menos_de_dos_marcos' };
 
-  const entryTF = marcos[marcos.length - 1];
+  // El marco de entrada se PIDE, no se adivina. Elegirlo como "la ultima clave
+  // del objeto" hizo que produccion entrara en DIARIO (sus marcos son
+  // 1h, 4h, 1d) mientras el backtest entraba en 4h: dos sistemas distintos
+  // midiendose como si fueran el mismo. Si no se pide, se mantiene el
+  // comportamiento viejo para no romper a quien llame sin el parametro.
+  const entryTF = (marcoEntrada && velasPorTF[marcoEntrada]) ? marcoEntrada : marcos[marcos.length - 1];
   const entrada = velasPorTF[entryTF];
   if (!entrada || entrada.length < 50) return { ok: false, motivo: 'pocas_velas' };
 

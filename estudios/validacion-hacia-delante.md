@@ -158,9 +158,12 @@ cualquier cambio que afecte a **qué señales salen** reinicia el contador.
 
 ---
 
-> **AVISO AÑADIDO EL MISMO DÍA.** Este pre-registro estima *una señal cada 7
-> días* a partir del histórico medido con **marco de entrada de 4h**. Pero
-> producción entra en **diario**: `entryTF = Object.keys(candlesByTF).pop()`
-> sobre `[1h, 4h, 1d]`. Mientras no se resuelva eso, **el calendario de esta
-> validación no es fiable** y los parámetros congelados describen un sistema
-> distinto del que corre. Ver `2026-12-15-marco-de-entrada.md`.
+> **AVISO, Y SU RESOLUCIÓN, EL MISMO DÍA.** Este pre-registro estimaba *una
+> señal cada 7 días* a partir del histórico medido con **marco de entrada de
+> 4h**, mientras producción entraba en **diario**. Ya está resuelto:
+> `MARCO_ENTRADA = 4h`, pedido explícitamente en el escáner y en
+> `decidirSenal`, así que producción y backtest entran en el mismo marco y la
+> estimación vuelve a valer. Queda un residuo medido: producción pasa tres
+> marcos y el backtest dos, lo que cambia la decisión en el **1,0%** de los
+> puntos, siempre hacia que producción emita **menos**. Así que el calendario
+> de arriba es, si acaso, **algo optimista**. Ver `2026-12-15-marco-de-entrada.md`.

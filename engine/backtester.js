@@ -295,7 +295,7 @@ const HORIZONTE_HORAS = Number(process.env.HORIZONTE_HORAS || 48);
       // ═══ Puerta 2: spread ═══
       if (!checkSpread(window).ok) { filtrados.spread++; continue; }
 
-      const decision = decidirSenal({ velasPorTF, sym: symbol, umbralMin: UMBRAL_ESTRUCTURA, scoreMinimo: UMBRAL_ESTRUCTURA });
+      const decision = decidirSenal({ velasPorTF, marcoEntrada: tf, sym: symbol, umbralMin: UMBRAL_ESTRUCTURA, scoreMinimo: UMBRAL_ESTRUCTURA });
       motivos[decision.motivo] = (motivos[decision.motivo] || 0) + 1;
 
       if (decision.ok) {

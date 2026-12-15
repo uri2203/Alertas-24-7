@@ -146,6 +146,12 @@ export function umbralAdaptativo(winRate, totalTrades) {
   return MIN_SCORE_STRUCTURE;
 }
 
+// El marco en el que el sistema ENTRA. Es el que fija la estructura, los
+// niveles, el ATR (y por tanto stop y objetivo), la escala del filtro de spread
+// y el ritmo del stop movil. Se declara a proposito porque antes salia de
+// Object.keys(candlesByTF).pop(), o sea del orden de config.tfs.
+export const MARCO_ENTRADA = process.env.MARCO_ENTRADA || '4h';
+
 const CORR_GROUPS = [
   ['BTCUSDT'],
   ['ETHUSDT'],
@@ -574,7 +580,10 @@ async function runCycle(config) {
       }
 
       // ═══ FILTRO 2: SPREAD FILTER ══════════════════════════════
-      const entryTF = Object.keys(candlesByTF).pop();
+      // MARCO_ENTRADA, no la ultima clave del objeto: con los marcos en orden
+      // 1h, 4h, 1d, .pop() daba '1d' y el sistema entraba en DIARIO, que es lo
+      // UNICO que no esta medido. 4h es la configuracion que mide el backtest.
+      const entryTF = candlesByTF[MARCO_ENTRADA] ? MARCO_ENTRADA : Object.keys(candlesByTF).pop();
       const spreadCheck = checkSpread(candlesByTF[entryTF]);
       if (!spreadCheck.ok) {
         console.log(`   [SPREAD] ${sym} — spread ${spreadCheck.spread}% > ${spreadCheck.maxSpreadPct}%`);
@@ -590,6 +599,7 @@ async function runCycle(config) {
       // que mandaba las alertas. Ahora los dos llaman a engine/decision.js.
       const decision = decidirSenal({
         velasPorTF:    candlesByTF,
+        marcoEntrada:  entryTF,
         sym,
         umbralMin:     dynamicScore.minScore,
         // El umbral adaptativo movia SOLO la puerta de confluencia, que no es la
