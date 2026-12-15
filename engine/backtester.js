@@ -4,6 +4,9 @@
 //  Uso: node engine/backtester.js [SYMBOL] [TF] [LOOKBACK]
 // ═══════════════════════════════════════════════════════════════
 import { TF_PARENT } from './signals.js';
+// Las MISMAS puertas que rodean a la decision en vivo. Sin ellas el backtest
+// mide un sistema que no existe: contaba operaciones que produccion no manda.
+import { checkSpread, checkTimeFilter, checkInvalidation } from './structure.js';
 import { fetchCandles } from './scanner.js';
 import { writeFileSync, existsSync, mkdirSync } from 'fs';
 import { join, dirname } from 'path';
@@ -94,6 +97,13 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
   let primerError = null;
   let mlFiltered = 0;
   let regimeBlocked = 0;
+  // Rechazos de los filtros de produccion, para poder decir cuanto se llevan.
+  const filtrados = { spread: 0, hora: 0, invalidacion: 0, enfriamiento: 0, contradiccion: 0 };
+  // Enfriamiento y anti-contradiccion: el escaner usa 4 h y 2 h.
+  const ENFRIAMIENTO_MS = 4 * 60 * 60 * 1000;
+  const ANTI_CONTRA_MS  = 2 * 60 * 60 * 1000;
+  const ultimaAlerta = {};   // sym-direccion -> ms
+  const ultimaDir    = {};   // sym -> { dir, ms }
   let regimeStats = { trending: 0, ranging: 0, volatile: 0 };
 
   for (let i = WINDOW; i < loopEnd; i++) {
@@ -270,8 +280,41 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
       velasPorTF[tf] = window;
 
       // LA MISMA decision que toma el escaner en vivo.
+      // ═══ Puerta 1: la hora (con la hora DE LA VELA, no la de ejecucion) ═══
+      if (!checkTimeFilter(tAhora).ok) { filtrados.hora++; continue; }
+
+      // ═══ Puerta 2: spread ═══
+      if (!checkSpread(window).ok) { filtrados.spread++; continue; }
+
       const decision = decidirSenal({ velasPorTF, sym: symbol, umbralMin: UMBRAL_ESTRUCTURA, scoreMinimo: UMBRAL_ESTRUCTURA });
       motivos[decision.motivo] = (motivos[decision.motivo] || 0) + 1;
+
+      if (decision.ok) {
+        const ahoraMs = tAhora * 1000;
+
+        // ═══ Puerta 3: invalidacion (el precio ya se fue de la zona) ═══
+        const zona = decision.multiTF?.pullbackSetup?.zonePrice;
+        if (zona) {
+          const [bajo, alto] = String(zona).split('-').map(Number);
+          if (!checkInvalidation(window, decision.direccion, { high: alto, low: bajo }).valid) {
+            filtrados.invalidacion++; continue;
+          }
+        }
+
+        // ═══ Puerta 4: anti-contradiccion ═══
+        const previa = ultimaDir[symbol];
+        if (previa && previa.dir !== decision.direccion && ahoraMs - previa.ms < ANTI_CONTRA_MS) {
+          filtrados.contradiccion++; continue;
+        }
+
+        // ═══ Puerta 5: enfriamiento ═══
+        const clave = `${symbol}-${decision.direccion}`;
+        if (ultimaAlerta[clave] && ahoraMs - ultimaAlerta[clave] < ENFRIAMIENTO_MS) {
+          filtrados.enfriamiento++; continue;
+        }
+        ultimaAlerta[clave] = ahoraMs;
+        ultimaDir[symbol]   = { dir: decision.direccion, ms: ahoraMs };
+      }
 
       const sig = decision.ok ? {
         signal:       decision.direccion,
@@ -378,6 +421,10 @@ export async function runBacktest(symbol, tf, lookback, evalHours = [1, 4, 24]) 
   const porMotivo = Object.entries(motivos).sort((a, b) => b[1] - a[1]);
   if (porMotivo.length) {
     console.log(`   Barras por motivo: ${porMotivo.map(([k, v]) => `${k}=${v}`).join(', ')}`);
+  }
+  const totalFiltrado = Object.values(filtrados).reduce((a, b) => a + b, 0);
+  if (totalFiltrado) {
+    console.log(`   Puertas de produccion: ${Object.entries(filtrados).filter(([, v]) => v).map(([k, v]) => `${k}=${v}`).join(', ')}`);
   }
   if (erroresVela) {
     console.log(`   ⚠️  Velas con error: ${erroresVela} — primero: ${primerError}`);

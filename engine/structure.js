@@ -320,8 +320,11 @@ export function checkSpread(candles, maxSpreadPct = 3) {
 
 // ── FILTRO HORARIO ────────────────────────────────────────────
 // Evitar horas de bajo volumen: 2-5am Mexico = movimientos falsos
-export function checkTimeFilter() {
-  const now = new Date();
+// tsSegundos: momento a evaluar (de la vela). Sin argumento, ahora mismo.
+// Sin esto el backtest no puede aplicar este filtro: usaria la hora de cuando
+// lo ejecutas, no la de la vela.
+export function checkTimeFilter(tsSegundos = null) {
+  const now = tsSegundos ? new Date(tsSegundos * 1000) : new Date();
   const mxHour = parseInt(now.toLocaleString('es-MX', {
     timeZone: 'America/Mexico_City',
     hour: 'numeric',
@@ -412,6 +415,9 @@ export function multiTFBlockConfluence(blocksByTF) {
 // Si el precio ya pasó la zona de entrada, la señal es inválida
 export function checkInvalidation(candles, direction, entryZone) {
   if (!candles || candles.length < 5 || !entryZone) return { valid: true };
+  // Con la zona a cero, (precio - 0) / 0 da Infinity y esto rechazaria SIEMPRE.
+  // No se ha visto pasar, pero es una mina: mejor no evaluar que rechazar todo.
+  if (!(entryZone.high > 0) || !(entryZone.low > 0)) return { valid: true, reason: 'zona_sin_precio' };
 
   const recent = candles.slice(-10);
   const { high: zoneHigh, low: zoneLow } = entryZone;

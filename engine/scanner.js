@@ -528,7 +528,7 @@ async function runCycle(config) {
       if (Object.keys(candlesByTF).length < 2) continue;
 
       // ═══ FILTRO 1: TIME FILTER (evitar bajo volumen) ═══════════
-      const timeFilter = checkTimeFilter();
+      const timeFilter = checkTimeFilter();   // en vivo: ahora mismo
       if (!timeFilter.ok) {
         console.log(`   [TIME] ${sym} — ${timeFilter.sessionLabel} (${timeFilter.hour}h)`);
         continue;
@@ -579,12 +579,6 @@ async function runCycle(config) {
       // ═══ FILTRO 4: INVALIDATION CHECK ═════════════════════════
       // Verificar que el precio no ya pasó la zona de entrada
       if (multiTF.pullbackSetup) {
-        const obBlocks = [];
-        for (const [tf, candles] of Object.entries(candlesByTF)) {
-          const struct = analyzeStructure(candles);
-          if (struct?.blocks) obBlocks.push(...struct.blocks);
-        }
-
         const pullbackZone = multiTF.pullbackSetup;
         const invalidation = checkInvalidation(
           candlesByTF[entryTF],

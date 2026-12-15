@@ -82,3 +82,52 @@ el papel, con el sistema completo, filtros incluidos.
 2. **Renombrar `checkSpread`.** Es un filtro de volatilidad. Que se llame así.
 3. **Aplicar el enfriamiento y la invalidación en el backtest**, o declarar en
    el informe que el backtest es un techo optimista.
+
+---
+
+# ACTUALIZACIÓN: alineado, y el resultado NO aguanta
+
+Se aplicaron las cinco puertas en el backtester, en el mismo orden que el
+escáner: hora → spread → decisión → invalidación → anti-contradicción →
+enfriamiento. `checkTimeFilter` ahora acepta la hora de la vela
+(`checkTimeFilter(tsSegundos)`); sin eso el backtest usaba la hora de cuando lo
+ejecutabas.
+
+## Antes y después (7 pares, 1200 velas de 4h, umbral 60, costos incluidos)
+
+| | Sin filtros | **Alineado** |
+|---|---:|---:|
+| Operaciones (dentro + fuera) | 52 | **29** |
+| Dentro de muestra | +6,51% (22 ops) | **+0,11% (13 ops)** |
+| FUERA de muestra | +48,12% (30 ops) | **+30,66% (16 ops)** |
+
+## La prueba de concentración, que es la que importa
+
+| | Sin filtros | **Alineado** |
+|---|---:|---:|
+| Total fuera de muestra | +48,12% | +30,66% |
+| Sin el mejor par | +28,22% | **+7,99%** |
+| Sin los dos mejores | +13,74% | **−2,01%** |
+| Pares en positivo | 5 de 7 | **4 de 7** |
+
+**ADAUSDT aporta el 74% del total con 3 operaciones.**
+
+## Qué significa
+
+El resultado que reporté el 14 de diciembre **no sobrevive** a medir el sistema
+que de verdad opera. Quitando dos pares se vuelve negativo, y tres cuartas
+partes de la ganancia salen de un par con tres operaciones. Eso no es una
+ventaja: es un par que tuvo un buen mes.
+
+Las reservas que puse entonces —30 operaciones son pocas, fuera rinde 5 veces
+más que dentro— apuntaban en esta dirección. Ahora la prueba de robustez falla
+directamente.
+
+El umbral 60 se calibró con el backtest SIN filtros. Habría que recalibrarlo
+contra el sistema alineado, pero con 13 operaciones dentro de muestra no hay
+material para calibrar nada: cualquier umbral que se elija con esa muestra
+estará ajustado al ruido.
+
+**Conclusión operativa: no hay ventaja demostrada.** Lo único que puede
+resolverlo es la validación hacia delante en papel, con el sistema completo,
+dejándola correr los meses que haga falta.
