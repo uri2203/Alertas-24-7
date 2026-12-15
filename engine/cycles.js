@@ -214,7 +214,12 @@ export function timeFactorScore(symbol, candles) {
 
   let score = 50; // Base neutral
   const reasons = [];
-  const now = new Date();
+  // El mes, el dia y la hora salen de la ULTIMA VELA, no del reloj de la maquina.
+  // Antes era `new Date()`: en un backtest eso estampaba la estacionalidad de hoy
+  // sobre cada barra historica (las 439 barras recibian el mismo bono) y hacia que
+  // la misma corrida diera resultados distintos segun la hora a la que se lanzara.
+  const ultima = candles[candles.length - 1];
+  const now = ultima?.time ? new Date(ultima.time * 1000) : new Date();
   const mxHour = parseInt(now.toLocaleString('es-MX', {
     timeZone: 'America/Mexico_City',
     hour: 'numeric',
@@ -244,8 +249,11 @@ export function timeFactorScore(symbol, candles) {
   else if (hourly.label === 'muerto') reasons.push('hora_muerta');
 
   // 4. Análisis de volumen reciente vs histórico
-  const recentVol = candles.slice(-5).reduce((a, c) => a + (c.volume || 0), 0) / 5;
-  const histVol = candles.slice(-50).reduce((a, c) => a + (c.volume || 0), 0) / 50;
+  // Las velas de este sistema traen `vol` (no `volume`), asi que este bloque
+  // entero estaba muerto: recentVol e histVol salian 0 y el ratio quedaba fijo en 1.
+  const volDe = c => c.vol ?? c.volume ?? 0;
+  const recentVol = candles.slice(-5).reduce((a, c) => a + volDe(c), 0) / 5;
+  const histVol = candles.slice(-50).reduce((a, c) => a + volDe(c), 0) / 50;
   const volRatio = histVol > 0 ? recentVol / histVol : 1;
 
   if (volRatio > 1.5) {
@@ -291,7 +299,11 @@ export function timeFactorScore(symbol, candles) {
 
 // ── MAPA COMPLETO DE CICLOS ──────────────────────────────────
 export function fullCycleMap(symbol, candles) {
-  const now = new Date();
+  // Mismo criterio que timeFactorScore: la fecha sale de la ULTIMA VELA, no del
+  // reloj. Si no, en un backtest este mapa estampa la estacionalidad de hoy
+  // sobre datos de hace meses, y el resultado cambia segun cuando lo ejecutes.
+  const ultima = candles?.[candles.length - 1];
+  const now = ultima?.time ? new Date(ultima.time * 1000) : new Date();
   const mxHour = parseInt(now.toLocaleString('es-MX', {
     timeZone: 'America/Mexico_City',
     hour: 'numeric',

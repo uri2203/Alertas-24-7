@@ -320,8 +320,11 @@ export function checkSpread(candles, maxSpreadPct = 3) {
 
 // ── FILTRO HORARIO ────────────────────────────────────────────
 // Evitar horas de bajo volumen: 2-5am Mexico = movimientos falsos
-export function checkTimeFilter() {
-  const now = new Date();
+// tsSegundos: momento a evaluar (de la vela). Sin argumento, ahora mismo.
+// Sin esto el backtest no puede aplicar este filtro: usaria la hora de cuando
+// lo ejecutas, no la de la vela.
+export function checkTimeFilter(tsSegundos = null) {
+  const now = tsSegundos ? new Date(tsSegundos * 1000) : new Date();
   const mxHour = parseInt(now.toLocaleString('es-MX', {
     timeZone: 'America/Mexico_City',
     hour: 'numeric',
@@ -412,6 +415,9 @@ export function multiTFBlockConfluence(blocksByTF) {
 // Si el precio ya pasó la zona de entrada, la señal es inválida
 export function checkInvalidation(candles, direction, entryZone) {
   if (!candles || candles.length < 5 || !entryZone) return { valid: true };
+  // Con la zona a cero, (precio - 0) / 0 da Infinity y esto rechazaria SIEMPRE.
+  // No se ha visto pasar, pero es una mina: mejor no evaluar que rechazar todo.
+  if (!(entryZone.high > 0) || !(entryZone.low > 0)) return { valid: true, reason: 'zona_sin_precio' };
 
   const recent = candles.slice(-10);
   const { high: zoneHigh, low: zoneLow } = entryZone;
@@ -486,7 +492,7 @@ export function checkInvalidation(candles, direction, entryZone) {
 
 // ── SCORE DINÁMICO ────────────────────────────────────────────
 // Subir umbral en alta volatilidad (más ruido = más selectividad)
-export function getDynamicMinScore(baseMinScore, candles) {
+export function getDynamicMinScore(baseMinScore, candles, piso = 50) {
   if (!candles || candles.length < 20) return baseMinScore;
 
   // Calcular volatilidad reciente (ATR % promedio de últimas 20 velas)
@@ -494,9 +500,13 @@ export function getDynamicMinScore(baseMinScore, candles) {
   const avgVolatility = ranges.reduce((a, b) => a + b, 0) / ranges.length;
 
   // Clasificar volatilidad
+  // OJO con el orden: antes 'high' (>2.0) iba primero, asi que CUALQUIER cosa
+  // mayor de 3.0 entraba por esa rama y 'extreme' no se alcanzaba nunca. El
+  // efecto practico era que en volatilidad extrema el liston subia 5 puntos en
+  // vez de 10: el sistema era mas permisivo justo cuando mas peligro hay.
   let volLevel = 'normal';
-  if (avgVolatility > 2.0) volLevel = 'high';
-  else if (avgVolatility > 3.0) volLevel = 'extreme';
+  if (avgVolatility > 3.0) volLevel = 'extreme';
+  else if (avgVolatility > 2.0) volLevel = 'high';
   else if (avgVolatility < 0.5) volLevel = 'low';
 
   // Ajustar score mínimo según volatilidad
@@ -507,7 +517,10 @@ export function getDynamicMinScore(baseMinScore, candles) {
     case 'low':      adjustment = -3; break;  // Bajar 3 pts (mercado calmo = más confiable)
   }
 
-  const dynamicScore = Math.max(50, Math.min(95, baseMinScore + adjustment));
+  // El suelo lo pone quien llama (PISO_SCORE, 55): con 50 fijo, el umbral podia
+  // deslizarse hasta 52 (60 -5 por adaptacion -3 por calma), por debajo del 55
+  // que ya se midio que NO aguanta la prueba de concentracion.
+  const dynamicScore = Math.max(piso, Math.min(95, baseMinScore + adjustment));
 
   return {
     minScore: dynamicScore,

@@ -1,0 +1,33 @@
+{
+  "tf": "4h",
+  "velas": 1500,
+  "paso": 3,
+  "corte": 0.7,
+  "generado": "2026-12-14T21:58:39.376Z",
+  "candidatos": {
+    "p90": {
+      "umbral": 42,
+      "crucesDentro": 232,
+      "crucesFuera": 330
+    },
+    "p95": {
+      "umbral": 48,
+      "crucesDentro": 105,
+      "crucesFuera": 183
+    },
+    "p98": {
+      "umbral": 55,
+      "crucesDentro": 42,
+      "crucesFuera": 75
+    },
+    "p99": {
+      "umbral": 60,
+      "crucesDentro": 21,
+      "crucesFuera": 34
+    }
+  },
+  "barras": {
+    "dentro": 1988,
+    "fuera": 1050
+  }
+}
