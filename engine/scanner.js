@@ -42,7 +42,11 @@ export const STATE = {
   regime:       { trending: 0, ranging: 0, volatile: 0, blocked: 0 },
   optimizer:    { optimized: 0, lastRun: null },
   agent:        { trained: false, decisions: 0, skipped: 0, traded: 0 },
-  structure:    { elite: 0, strong: 0, moderate: 0, weak: 0, filtered: 0 },
+  // 'none' faltaba: structureScore la devuelve cuando el score baja de 40, y el
+  // contador usa `in`, asi que esas decisiones no se sumaban en ningun sitio y
+  // desaparecian sin dejar rastro. Medido: 1 de 525 (0,19%), o sea poco, pero
+  // ninguna etiqueta debe perderse en silencio. La prueba lo vigila.
+  structure:    { elite: 0, strong: 0, moderate: 0, weak: 0, none: 0, filtered: 0 },
   optimizedParams: {},
   telegram:     { enviados: 0, fallidos: 0, ultimoError: null, ultimoFallo: null },
 };

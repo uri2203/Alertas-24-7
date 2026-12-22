@@ -18,7 +18,6 @@ import { analyzeStructure, multiTFBlockConfluence } from './structure.js';
 import { calcDynamicSL, calcDynamicTP } from './risk.js';
 import { detectRegime } from './regime.js';
 
-export const CALIDAD_OPERABLE = ['strong', 'elite'];
 
 // EL umbral del sistema, en un solo sitio. p99 de la distribucion del score medida
 // solo en el tramo dentro de muestra; ver estudios/2026-12-14-rehacer-la-condicion.md.

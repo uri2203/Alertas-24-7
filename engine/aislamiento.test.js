@@ -86,3 +86,27 @@ test('la alerta no anuncia multiplicadores de noticia que nadie aplica', () => {
       'newsAdj.label dice "ATR 1.2x SL / 3.0x TP"; no se puede imprimir si nadie lo aplica');
   }
 });
+
+test('toda etiqueta de calidad existe como clave del contador', () => {
+  // El contador hace `if (decision.quality in STATE.structure) ...`, asi que una
+  // etiqueta que no sea clave se pierde SIN ERROR. Paso con 'none', que
+  // structureScore devuelve bajo 40 y el contador no tenia.
+  const conf = lee('confluence.js');
+  const scan = lee('scanner.js');
+
+  const etiquetas = new Set();
+  for (const linea of conf.split('\n')) {
+    if (!/quality/.test(linea)) continue;
+    for (const m of linea.matchAll(/'([a-z]+)'/g)) etiquetas.add(m[1]);
+  }
+  assert.ok(etiquetas.size >= 4, `esperaba varias etiquetas, encontre ${etiquetas.size}`);
+
+  const bloque = scan.match(/structure:\s*\{([^}]*)\}/);
+  assert.ok(bloque, 'no encuentro la inicializacion de STATE.structure');
+  const claves = new Set([...bloque[1].matchAll(/(\w+)\s*:/g)].map(m => m[1]));
+
+  for (const e of etiquetas) {
+    assert.ok(claves.has(e),
+      `confluence.js puede devolver quality='${e}' y STATE.structure no tiene esa clave: el contador la perderia en silencio`);
+  }
+});
