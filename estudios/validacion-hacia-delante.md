@@ -112,14 +112,27 @@ todavía.
 
 ## Cuánto va a tardar (esto importa)
 
-Medido sobre el histórico: **29 operaciones en 200 días** con los 7 pares, o sea
-**una señal cada 7 días** aproximadamente.
+Medido sobre el histórico con `estudios/medir-ritmo-senales.js`: **28 operaciones**
+en los 7 pares, entre el 2026-07-16 y el 2026-12-08, o sea **145 días** de la
+primera a la última. Eso da **0,193 operaciones al día: una cada 5,2 días**.
 
 | Operaciones | Tiempo estimado |
 |---:|---|
-| 10 | ~2,5 meses |
-| 20 | ~5 meses |
-| 30 | ~7 meses |
+| 10 | ~1,7 meses |
+| 20 | **~3,4 meses** |
+| 30 | ~5,1 meses |
+
+**Corrección de la estimación anterior.** Antes aquí ponía «29 operaciones en 200
+días → una cada 7 días → 20 en ~5 meses». Esa cifra dividía por la ventana
+ENTERA de datos (1200 velas de 4h = 200 días), incluida la fase de calentamiento
+en la que ninguna operación puede abrirse todavía: el backtester necesita unas
+250 velas antes de decidir nada. Dividir por días en los que el sistema no podía
+operar alarga el plazo artificialmente. Con la ventana en la que de verdad pueden
+aparecer operaciones salen ~3,4 meses, no 5. Sigue siendo largo, pero es un mes y
+medio menos de lo que te dije.
+
+A esto hay que sumarle hasta 48 h por operación hasta que cierra, así que la
+última de las 20 se resuelve un par de días después de aparecer.
 
 No hay atajo. Bajar el umbral para tener más señales **invalida la prueba**,
 porque entonces se valida otro sistema.
