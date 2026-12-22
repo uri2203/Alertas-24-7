@@ -296,6 +296,23 @@ export function detectPullback(candles, structure, blocks, fvgs) {
 
 // ── FILTRO DE SPREAD ──────────────────────────────────────────
 // Spread máximo aceptable: 3% del precio (para velas 1h/4h)
+// OJO CON EL NOMBRE: esto NO mide el spread comprador-vendedor. Ese no se puede
+// ver en velas: haria falta el libro de ordenes. Lo que calcula es
+//     min(variacion entre cierres, rango alto-bajo de la vela)
+// o sea una medida de VOLATILIDAD. Y al ser el minimo, para rechazar hacen falta
+// las DOS cosas altas a la vez, no una.
+//
+// Cuanto filtra de verdad (estudios/medir-puerta-spread.js, 2779 velas, 7 pares):
+//     4h (marco de produccion): rechaza el 5,97%  | media 1,01% | maxima 13,02%
+//     1d (el marco viejo)     : rechaza el 24,33% | media 2,20% | maxima 21,01%
+// O sea que pasar produccion de diario a 4h debilito este filtro CUATRO VECES.
+// No invalida lo medido -todas las mediciones fuera de muestra ya eran en 4h, asi
+// que backtest y produccion coinciden- pero conviene saberlo antes de tocar el
+// umbral: el 3% significa cosas muy distintas segun el marco.
+//
+// El campo se sigue llamando "spread" en los informes del backtest
+// (filtrados.spread). Renombrarlo son 21 sitios sin cambio de conducta: se deja
+// para un commit aparte y revisable de un vistazo.
 export function checkSpread(candles, maxSpreadPct = 3) {
   if (!candles || candles.length < 2) return { ok: true, spread: 0 };
 
