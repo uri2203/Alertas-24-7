@@ -212,7 +212,8 @@ export async function evaluateSimTrades(fetchCandlesFn) {
       // ANTES: se miraba SOLO el precio del momento, con 2 velas de 1m, una vez
       // por ciclo de 15 min. Se veian 2 minutos de cada 15: si el stop se tocaba
       // y el precio se recuperaba, no quedaba registrado. Y como el stop esta mas
-      // cerca que el objetivo (R:R 2,5), ese punto ciego inflaba los resultados,
+      // cerca que el objetivo (R:R 1,5 / 2,0 / 2,5 segun el regimen, nunca por
+      // debajo de 1), ese punto ciego inflaba los resultados,
       // igual que el fallo que tenia el tracker.
       // AHORA: se recorre el camino real desde la entrada con velas de 5m y se
       // cierra en lo que se toque primero (empate en la misma vela = stop).
@@ -241,7 +242,7 @@ export async function evaluateSimTrades(fetchCandlesFn) {
         continue;
       }
 
-      // Ni stop ni objetivo en 24 h: cierre a mercado, declarado como tal.
+      // Ni stop ni objetivo en 48 h (HORIZONTE_MS): cierre a mercado, declarado asi.
       if (Date.now() - inicio >= HORIZONTE_MS) {
         closeSimTrade(trade.id, {
           exitPrice:  camino[camino.length - 1].close,
