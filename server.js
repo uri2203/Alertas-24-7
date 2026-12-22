@@ -24,7 +24,7 @@ import { backtestRouter }  from './routes/backtest.js';
 import { optimizerRouter } from './routes/optimizer.js';
 import { agentRouter } from './routes/agent.js';
 import simTradingRouter from './routes/sim-trading.js';
-import { startScanner } from './engine/scanner.js';
+import { startScanner, scannerHealth } from './engine/scanner.js';
 import { getJournalStats, getRecentTrades, getErrorAnalysis, getLessonsLearned, exportJournal } from './engine/journal.js';
 import { getPortfolioSummary, checkEmergencyStop } from './engine/portfolio.js';
 
@@ -102,7 +102,12 @@ app.use(express.json({ limit: '50kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // ── PUBLIC ROUTES ─────────────────────────────────────────────
-app.get('/ping', (_, res) => res.json({ ok: true, time: new Date().toISOString() }));
+app.get('/ping', (_, res) => {
+  // 503 si el escaner lleva mas de dos ciclos y medio sin escanear:
+  // un /ping que siempre dice ok convierte al monitoreo en decoracion.
+  const salud = scannerHealth();
+  res.status(salud.ok ? 200 : 503).json(salud);
+});
 
 app.post('/api/login', authLimiter, (req, res) => {
   const { password } = req.body;

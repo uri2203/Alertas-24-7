@@ -132,6 +132,9 @@ export function analyzeMultiTF(candlesByTF) {
     score,
     maxScore,
     percentage: Math.round((score / maxScore) * 100),
+    // Faltaba: el escaner hacia STATE.structure[multiTF.quality]++ y, al no existir
+    // esta clave, creaba STATE.structure.undefined = NaN y corrompia los contadores.
+    quality: score >= 85 ? 'elite' : score >= 70 ? 'strong' : score >= 50 ? 'moderate' : 'weak',
     analysis,
     availableTFs,
   };
@@ -184,6 +187,11 @@ export function structureScore(multiTF, indicators, symbol, entryCandles) {
 
   let score = 0;
   const reasons = [];
+  // Cuanto aporta cada componente y cuanto podria aportar como maximo. Sirve para
+  // medir donde se pierden los puntos en vez de suponerlo.
+  const detalle = {};
+  let antes = 0;
+  const anota = (nombre, techo) => { detalle[nombre] = { pts: score - antes, techo }; antes = score; };
 
   // ═══ ESTRUCTURA (50 pts) ══════════════════════════════════
   const s = multiTF.score;
@@ -193,6 +201,7 @@ export function structureScore(multiTF, indicators, symbol, entryCandles) {
   score += confluencePts;
   if (confluencePts >= 18) reasons.push('confluencia_multi_tf');
 
+  anota('confluencia', 25);
   // 2. Pullback a zona de interés (12 pts)
   if (multiTF.pullbackSetup) {
     score += 8;
@@ -203,32 +212,38 @@ export function structureScore(multiTF, indicators, symbol, entryCandles) {
     }
   }
 
+  anota('pullback', 12);
   // 3. BOS en dirección correcta (8 pts)
   if (multiTF.entryConfirmation?.bos) {
     score += 8;
     reasons.push(`bos_${multiTF.entryConfirmation.bos}`);
   }
 
+  anota('bos', 8);
   // 4. Price en OB/FVG (5 pts)
   if (multiTF.entryConfirmation?.inOB) { score += 3; reasons.push('en_order_block'); }
   if (multiTF.entryConfirmation?.inFVG) { score += 2; reasons.push('en_fvg'); }
 
+  anota('ob_fvg', 5);
   // ═══ CONFIRMACIÓN (30 pts) ════════════════════════════════
   if (indicators) {
     // 5. RSI no sobrecompra/sobreventa (8 pts)
-    if (indicators.rsi != null) {
-      if (multiTF.macroDirection === 'bullish' && indicators.rsi < 70 && indicators.rsi > 30) {
+    // calcRSI devuelve { value, rising }: comparar el OBJETO con 70 da siempre
+    // false, asi que estos 8 puntos no se otorgaron nunca (medido: cero en el
+    // 100% de 1040 barras).
+    const rsiVal = typeof indicators.rsi === 'number' ? indicators.rsi : indicators.rsi?.value;
+    if (rsiVal != null && Number.isFinite(rsiVal)) {
+      const dir = multiTF.macroDirection;
+      if ((dir === 'bullish' || dir === 'bearish') && rsiVal > 30 && rsiVal < 70) {
         score += 8;
         reasons.push('rsi_neutral');
-      } else if (multiTF.macroDirection === 'bearish' && indicators.rsi > 30 && indicators.rsi < 70) {
-        score += 8;
-        reasons.push('rsi_neutral');
-      } else if (indicators.rsi < 30 || indicators.rsi > 70) {
+      } else if (rsiVal < 30 || rsiVal > 70) {
         score += 4;
         reasons.push('rsi_extremo_pullback');
       }
     }
 
+    anota('rsi', 8);
     // 6. Volumen confirma (8 pts)
     if (indicators.volumeConfirm) {
       score += 8;
@@ -238,6 +253,7 @@ export function structureScore(multiTF, indicators, symbol, entryCandles) {
       reasons.push('volumen_normal');
     }
 
+    anota('volumen', 8);
     // 7. EMA alineación (8 pts)
     if (multiTF.macroDirection === 'bullish' && indicators.priceAboveEMA20 && indicators.ema20Above50) {
       score += 8;
@@ -249,6 +265,7 @@ export function structureScore(multiTF, indicators, symbol, entryCandles) {
       score += 2;
     }
 
+    anota('ema', 8);
     // 8. Momentum a favor (3 pts)
     if (multiTF.macroDirection === 'bullish' && indicators.momentum > 0) {
       score += 3;
@@ -258,6 +275,7 @@ export function structureScore(multiTF, indicators, symbol, entryCandles) {
       reasons.push('momentum_bajista');
     }
 
+    anota('momento', 3);
     // 9. Volatilidad razonable (3 pts)
     if (indicators.atrPct > 0.3 && indicators.atrPct < 3.0) {
       score += 3;
@@ -265,6 +283,7 @@ export function structureScore(multiTF, indicators, symbol, entryCandles) {
     }
   }
 
+  anota('volatilidad', 3);
   // ═══ FACTOR TIEMPO (20 pts) ══════════════════════════════
   if (symbol && entryCandles) {
     const timeScore = timeFactorScore(symbol, entryCandles);
@@ -289,17 +308,14 @@ export function structureScore(multiTF, indicators, symbol, entryCandles) {
   }
 
   // ═══ PENALIZACIONES ═══════════════════════════════════════
-  // Sin tendencia clara (reducido de -30 a -15)
-  if (multiTF.macroDirection === 'neutral') {
-    score = Math.max(0, score - 15);
-    reasons.push('penalizacion_sin_tendencia');
-  }
-
-  // Sin pullback (reducido de -15 a -8)
-  if (!multiTF.pullbackSetup) {
-    score = Math.max(0, score - 8);
-    reasons.push('penalizacion_sin_pullback');
-  }
+  // QUITADO: -15 por macro neutral. Con macro neutral la direccion es WAIT y la
+  // señal se descarta igual, asi que el castigo no cambiaba ninguna decision:
+  // solo hundia la escala y hacia inalcanzable el umbral.
+  //
+  // QUITADO: -8 por no tener pullback. Era DOBLE castigo, porque la ausencia de
+  // pullback ya puntua 0 de 12 arriba. Salia en el 94-98% de las barras y era el
+  // principal responsable de que la media fuera 11 sobre 100.
+  if (!multiTF.pullbackSetup) reasons.push('sin_pullback');
 
   // TFs en contra (reducido de -10 a -5)
   if (multiTF.analysis) {
@@ -321,11 +337,14 @@ export function structureScore(multiTF, indicators, symbol, entryCandles) {
   else if (score >= 55) quality = 'moderate';
   else if (score >= 40) quality = 'weak';
 
+  anota('tiempo_y_penalizaciones', 20);
+
   return {
     score: Math.min(100, score),
     maxScore: 100,
     quality,
     reasons,
+    detalle,
     direction: multiTF.macroDirection === 'bullish' ? 'LONG' : multiTF.macroDirection === 'bearish' ? 'SHORT' : 'WAIT',
   };
 }

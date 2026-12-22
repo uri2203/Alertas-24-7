@@ -4,15 +4,17 @@
 // ═══════════════════════════════════════════════════════════════
 import { detectNews, newsSLTPAdjustment } from './news.js';
 import { scoreSignal, TF_CONFIG, TF_PARENT } from './signals.js';
+import { etiquetar } from './etiquetas.js';
 import { sendTelegram, buildAlertMessage }    from './telegram.js';
 import { trackSignal, evaluatePending }       from './tracker.js';
+import { buildTrailingMessage }               from './telegram.js';
 import { detectRegime, regimeScoreAdjustment } from './regime.js';
 import { extractFeatures, LogisticClassifier } from './ml.js';
 import { calcPositionSize, kellyFraction } from './risk.js';
 import { geneticOptimize } from './optimizer.js';
 import { agentPredict, trainFromHistory, trainOnWinners, trainOnNews, getAgentStats, exportQTable, importQTable, liveLearn, getAgentLiveStatus } from './agent.js';
-import { analyzeMultiTF, complementaryIndicators, structureScore } from './confluence.js';
-import { checkSpread, checkTimeFilter, multiTFBlockConfluence, checkInvalidation, getDynamicMinScore } from './structure.js';
+import { decidirSenal, UMBRAL_PRODUCCION } from './decision.js';
+import { checkSpread, checkTimeFilter, checkInvalidation, getDynamicMinScore } from './structure.js';
 import { analyzeCorrelation } from './correlation.js';
 import { canOpenPosition, managePosition, getPositionStats } from './position.js';
 import { checkPortfolioRisk, registerPosition, registerPositionClose, checkEmergencyStop, getPortfolioSummary, resetDaily } from './portfolio.js';
@@ -40,20 +42,69 @@ export const STATE = {
   regime:       { trending: 0, ranging: 0, volatile: 0, blocked: 0 },
   optimizer:    { optimized: 0, lastRun: null },
   agent:        { trained: false, decisions: 0, skipped: 0, traded: 0 },
-  structure:    { elite: 0, strong: 0, moderate: 0, weak: 0, filtered: 0 },
+  // 'none' faltaba: structureScore la devuelve cuando el score baja de 40, y el
+  // contador usa `in`, asi que esas decisiones no se sumaban en ningun sitio y
+  // desaparecian sin dejar rastro. Medido: 1 de 525 (0,19%), o sea poco, pero
+  // ninguna etiqueta debe perderse en silencio. La prueba lo vigila.
+  structure:    { elite: 0, strong: 0, moderate: 0, weak: 0, none: 0, filtered: 0 },
   optimizedParams: {},
+  telegram:     { enviados: 0, fallidos: 0, ultimoError: null, ultimoFallo: null },
 };
 
 const alertCooldown  = {};
 const lastDirSent    = {};
 const mayorCache     = {};
+const COOLDOWN_FILE  = join(DATA_DIR, 'cooldown.json');
+
+// El cooldown vivia solo en memoria: cualquier reinicio (deploy, caida, sleep del plan free)
+// lo borraba y la misma senal se re-alertaba de inmediato. Ahora sobrevive al reinicio.
+function cargarCooldown() {
+  try {
+    if (!existsSync(COOLDOWN_FILE)) return;
+    const d = JSON.parse(readFileSync(COOLDOWN_FILE, 'utf8'));
+    Object.assign(alertCooldown, d.alertCooldown || {});
+    Object.assign(lastDirSent,   d.lastDirSent   || {});
+    console.log(`[COOLDOWN] Restaurado: ${Object.keys(alertCooldown).length} cooldowns, ${Object.keys(lastDirSent).length} direcciones`);
+  } catch (e) { console.error('[COOLDOWN] No se pudo restaurar:', e.message); }
+}
+
+function guardarCooldown() {
+  try {
+    writeFileSync(COOLDOWN_FILE, JSON.stringify({ alertCooldown, lastDirSent }), 'utf8');
+  } catch (e) { console.error('[COOLDOWN] No se pudo guardar:', e.message); }
+}
 const MAYOR_CACHE_MS = 3 * 60 * 1000;
+const FETCH_TIMEOUT_MS = 10 * 1000;  // sin timeout, una conexion medio abierta cuelga el ciclo para siempre
+export const CICLO_MS = 15 * 60 * 1000;
+const PISO_SCORE  = 55;   // p98 del mismo tramo: deja un escalon de holgura al umbral adaptativo  // piso y techo del umbral adaptativo (antes el piso 80 lo invertia)
+const TECHO_SCORE = 95;
 const ANTI_CONTRA_MS = 2 * 60 * 60 * 1000; // 2 horas (bajado de 4h)
 const OPT_RETRAIN_MS = 6 * 60 * 60 * 1000;
 
+// El optimizador genetico esta APAGADO, y no por capricho:
+//   - Su resultado NO LO LEE NADIE. getOptimizedWeights() esta definida en este
+//     mismo archivo y tiene CERO llamadas en todo el repo. Los pesos se calculan,
+//     se guardan en opt-all.json, se recargan al arrancar... y ahi se quedan.
+//   - Y aunque se leyeran, optimizan para OTRA cosa: calcFitness cierra las
+//     operaciones a las 48 VELAS (8 dias en 4h) y el sistema cierra a las 48
+//     HORAS (12 velas). Estaria afinando parametros para un sistema que aguanta
+//     cuatro veces mas.
+//   - Cuesta: cada 6 h, 4 pares x 2 marcos, 1000 velas por tanda y un genetico de
+//     popSize 15 x 10 generaciones; unas 840.000 evaluaciones de vela por ronda.
+// Apagarlo NO cambia ni una señal, precisamente porque nadie usaba su salida.
+// Con OPTIMIZADOR=1 vuelve a correr, pero antes de eso habria que cablear los
+// pesos Y alinear el horizonte de calcFitness.
+const OPTIMIZADOR_ACTIVO = process.env.OPTIMIZADOR === '1';
+
 // ═══ CONFIGURACIÓN DE CALIDAD ══════════════════════════════════
 const MIN_QUALITY = 'strong';  // 'elite' (85+) o 'strong' (70+)
-const MIN_SCORE_STRUCTURE = 70; // Señales strong+ (bajado de 85 para más frecuencia)
+// 60 = p99 de la distribucion del score MEDIDA SOLO en el tramo dentro de muestra
+// (ver estudios/2026-12-14-rehacer-la-condicion.md). Con 70 el sistema cruzaba el
+// umbral 7 veces en 6314 barras: no avisaba casi nunca. Con 60 produce del orden de
+// 7-8 operaciones por par en 8 meses, que ya es medible, y es el unico umbral
+// probado que aguanta quitarle el mejor par (+28,22%) y el segundo (+13,74%).
+// Para volver atras: poner 70 aqui. Nada mas depende de este valor.
+const MIN_SCORE_STRUCTURE = UMBRAL_PRODUCCION;   // la fuente de verdad esta en decision.js
 const BEST_OF_CYCLE = false;   // Enviar hasta 3 señales por escaneo
 
 // ── ML CLASSIFIER GLOBAL ─────────────────────────────────────────
@@ -75,7 +126,9 @@ function loadOptimizedParams() {
         console.log(`[OPT] Cargados ${Object.keys(STATE.optimizedParams).length} conjuntos de parametros optimizados`);
       }
     }
-  } catch {}
+  } catch (e) {
+    console.error(`[OPT] no se pudieron cargar los parametros optimizados: ${e.message}`);
+  }
 }
 
 function getOptimizedWeights(sym, tf) {
@@ -101,13 +154,27 @@ function getOptimizedWeights(sym, tf) {
 }
 
 // ── CORRELACION ──────────────────────────────────────────────────
-const CORR_GROUPS = [
-  ['BTCUSDT'],
-  ['ETHUSDT'],
-  ['SOLUSDT', 'BNBUSDT', 'ADAUSDT', 'DOGEUSDT', 'XRPUSDT'],
-  ['LINKUSDT', 'AVAXUSDT', 'DOTUSDT', 'MATICUSDT', 'LTCUSDT', 'UNIUSDT', 'NEARUSDT'],
-];
-const sentThisCycle = new Map();
+// ── UMBRAL ADAPTATIVO ────────────────────────────────────────────
+// Ganando debe pedir MENOS calidad; perdiendo, MAS. El piso estaba en 80 con un
+// MIN_SCORE de 70, asi que daba 80 ganando y 75 perdiendo: invertido. Aqui ya no
+// puede invertirse sin que lo cace la prueba de fiabilidad.
+export function umbralAdaptativo(winRate, totalTrades) {
+  if (!(totalTrades >= 10)) return MIN_SCORE_STRUCTURE;        // muestra insuficiente: no se adapta
+  if (winRate >= 70) return Math.max(PISO_SCORE,  MIN_SCORE_STRUCTURE - 5);
+  if (winRate <  50) return Math.min(TECHO_SCORE, MIN_SCORE_STRUCTURE + 5);
+  return MIN_SCORE_STRUCTURE;
+}
+
+// El marco en el que el sistema ENTRA. Es el que fija la estructura, los
+// niveles, el ATR (y por tanto stop y objetivo), la escala del filtro de spread
+// y el ritmo del stop movil. Se declara a proposito porque antes salia de
+// Object.keys(candlesByTF).pop(), o sea del orden de config.tfs.
+export const MARCO_ENTRADA = process.env.MARCO_ENTRADA || '4h';
+
+// CORR_GROUPS y sentThisCycle se han ido con el filtro por orden de llegada.
+// La correlacion la mide analyzeCorrelation() con una matriz de verdad, en vez
+// de con grupos escritos a mano.
+
 
 // ── SESION ACTIVA ────────────────────────────────────────────────
 function getSession() {
@@ -124,6 +191,21 @@ function getSession() {
   return null;
 }
 
+// ── ENFRIAMIENTO ─────────────────────────────────────────────────
+// alertCooldown se ESCRIBIA, se guardaba en disco y se restauraba al
+// reiniciar... y no se leia en ningun sitio: el filtro no existia. Hasta habia
+// un arreglo para que sobreviviera a los reinicios del plan gratuito, de un
+// filtro que no filtraba. Esto es la puerta que faltaba.
+export const ENFRIAMIENTO_POR_DEFECTO_MS = 4 * 60 * 60 * 1000;
+
+export function enEnfriamiento(registro, sym, direccion, ahora, ms = ENFRIAMIENTO_POR_DEFECTO_MS) {
+  const ultima = registro?.[`${sym}-${direccion}`];
+  if (!ultima) return { bloqueado: false, restanMs: 0 };
+  const transcurrido = ahora - ultima;
+  if (transcurrido >= ms) return { bloqueado: false, restanMs: 0 };
+  return { bloqueado: true, restanMs: ms - transcurrido };
+}
+
 // ── FILTRO ANTI-CONTRADICCION ────────────────────────────────────
 function isContradicted(sym, dir) {
   const last = lastDirSent[sym];
@@ -136,7 +218,29 @@ function registerSent(sym, dir) {
 }
 
 // ── FETCH CANDLES ────────────────────────────────────────────────
+// Precio del momento tomado de la vela en curso antes de descartarla, para no
+// tener que pedir el precio aparte ni usar un cierre de hace horas.
+export const PRECIO_EN_VIVO = {};
+
+// Binance entrega 1000 velas como maximo por peticion. Con limit mayor se pagina
+// hacia atras con endTime, que es lo que permite medir sobre años y no sobre meses.
 export async function fetchCandles(symbol, interval, limit = 500) {
+  if (limit <= 1000) return fetchPagina(symbol, interval, limit, null);
+
+  const todas = [];
+  let hasta = null;
+  while (todas.length < limit) {
+    const falta  = Math.min(1000, limit - todas.length);
+    const pagina = await fetchPagina(symbol, interval, falta, hasta);
+    if (!pagina.length) break;
+    todas.unshift(...pagina);
+    hasta = pagina[0].time * 1000 - 1;
+    await new Promise(r => setTimeout(r, 120));   // cortesia con la API publica
+  }
+  return todas;
+}
+
+async function fetchPagina(symbol, interval, limit, hasta) {
   const endpoints = [
     'https://data-api.binance.vision/api/v3/klines',
     'https://api1.binance.com/api/v3/klines',
@@ -146,14 +250,29 @@ export async function fetchCandles(symbol, interval, limit = 500) {
   let lastError;
   for (const base of endpoints) {
     try {
-      const url = `${base}?symbol=${symbol}&interval=${interval}&limit=${limit}`;
-      const res = await fetch(url, { headers: { 'User-Agent': 'Mozilla/5.0 (Server Daemon)' } });
+      const url = `${base}?symbol=${symbol}&interval=${interval}&limit=${limit}`
+        + (hasta ? `&endTime=${hasta}` : '');
+      const res = await fetch(url, {
+        headers: { 'User-Agent': 'Mozilla/5.0 (Server Daemon)' },
+        signal:  AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      return data.map(k => ({
+      // La ULTIMA vela que devuelve Binance esta EN CURSO (k[6] = cierre previsto).
+      // Operar sobre ella hacia que el score cambiara mientras la barra se formaba
+      // (repinte) y que el backtest, que itera sobre barras cerradas, midiera un
+      // sistema distinto al que opera. Se devuelven solo barras cerradas.
+      const ahora = Date.now();
+      const todas = data.map(k => ({
         time: +k[0] / 1000,
         open: +k[1], high: +k[2], low: +k[3], close: +k[4], vol: +k[5],
+        cierrePrevisto: +k[6],
       }));
+      const enCurso = todas.filter(v => v.cierrePrevisto > ahora);
+      if (enCurso.length) PRECIO_EN_VIVO[symbol] = enCurso[enCurso.length - 1].close;
+      return todas
+        .filter(v => v.cierrePrevisto <= ahora)
+        .map(({ cierrePrevisto, ...v }) => v);
     } catch (e) { lastError = e; }
   }
   throw lastError;
@@ -193,6 +312,14 @@ async function trainMLClassifier(config) {
         const WINDOW = 200;
         for (let i = WINDOW; i < candles.length - 50; i += 10) {
           const window = candles.slice(0, i + 1);
+          // Los ejemplos los GENERA scoreSignal, no decidirSenal, y es a proposito:
+          // decidirSenal con el umbral de produccion (60) da ~52 señales en 200
+          // dias con los 7 pares, muy pocas para entrenar nada. scoreSignal hace
+          // de cantera y propone muchos mas setups candidatos.
+          // Lo que SI se unifico es la PREGUNTA: antes se etiquetaba con stop y
+          // objetivo simetricos a 2xATR (R:R 1:1) cuando el sistema opera a
+          // R:R 2,46, asi que el 27,9% de las etiquetas estaban mal y el agente
+          // creia que se gana el 50,1% de las veces cuando es el 25,0%.
           const sig = await scoreSignal(window, tf, TF_CONFIG);
           if (!sig || sig.signal === 'WAIT') continue;
 
@@ -200,36 +327,20 @@ async function trainMLClassifier(config) {
           if (!features) continue;
 
           const entryPrice = candles[i].close;
-          const atr = sig.atr || 1;
           const future = candles.slice(i + 1, i + 51);
           if (future.length < 10) continue;
 
-          let won = false;
-          const sl = sig.signal === 'LONG' ? entryPrice - atr * 2 : entryPrice + atr * 2;
-          const tp = sig.signal === 'LONG' ? entryPrice + atr * 2 : entryPrice - atr * 2;
+          // Etiquetado con los niveles y los costos REALES del sistema.
+          const etq = etiquetar(sig, window, entryPrice, future);
+          if (!etq) continue;
 
-          for (const fc of future) {
-            if (sig.signal === 'LONG') {
-              if (fc.low <= sl) { won = false; break; }
-              if (fc.high >= tp) { won = true; break; }
-            } else {
-              if (fc.high >= sl) { won = false; break; }
-              if (fc.low <= tp) { won = true; break; }
-            }
-          }
-          if (!future.some(fc =>
-            (sig.signal === 'LONG' && (fc.low <= sl || fc.high >= tp)) ||
-            (sig.signal === 'SHORT' && (fc.high >= sl || fc.low <= tp))
-          )) {
-            const lastPrice = future[future.length - 1].close;
-            won = sig.signal === 'LONG' ? lastPrice > entryPrice : lastPrice < entryPrice;
-          }
-
-          trainData.push({ features, label: won ? 1 : 0 });
+          trainData.push({ features, label: etq.gano ? 1 : 0 });
           totalSamples++;
         }
         await new Promise(r => setTimeout(r, 300));
-      } catch (e) { /* skip */ }
+      } catch (e) {
+        console.error(`[ML] ${sym} ${tf}: ${e.message}`);
+      }
     }
   }
 
@@ -238,8 +349,12 @@ async function trainMLClassifier(config) {
     const y = trainData.map(d => d.label);
     mlClassifier.train(X, y, 300, 0.01);
     STATE.ml.trained = true;
-    const accuracy = mlClassifier.evaluate(X, y);
-    console.log(`[ML] Entrenado con ${totalSamples} muestras. Accuracy: ${(accuracy * 100).toFixed(1)}%`);
+    // OJO con este numero: evaluate() mide sobre LAS MISMAS X,y del entrenamiento.
+    // No es validacion, es memoria. Se dice tal cual para que nadie lo lea como
+    // una medida de calidad.
+    const aciertoEnSusDatos = mlClassifier.evaluate(X, y);
+    console.log(`[ML] Entrenado con ${totalSamples} muestras. Acierto sobre SUS PROPIOS datos: ${(aciertoEnSusDatos * 100).toFixed(1)}% (no es validacion).`);
+    console.log('[ML] Sus predicciones NO las consume nadie: scoreSignal solo las usa si se le pasa opts.mlClassifier, y nadie se lo pasa.');
   } else {
     console.log(`[ML] Insuficientes muestras (${totalSamples}). ML desactivado.`);
   }
@@ -264,44 +379,31 @@ async function trainMLClassifier(config) {
           const WINDOW = 200;
           for (let i = WINDOW; i < candles.length - 50; i += 10) {
             const window = candles.slice(0, i + 1);
-            const sig = await scoreSignal(window, tf, TF_CONFIG);
+            // Igual que en el bucle de ML: scoreSignal hace de cantera de setups,
+            // pero la etiqueta usa los niveles y los costos REALES del sistema.
+          const sig = await scoreSignal(window, tf, TF_CONFIG);
             if (!sig || sig.signal === 'WAIT') continue;
 
             const entryPrice = candles[i].close;
-            const atr = sig.atr || 1;
             const future = candles.slice(i + 1, i + 51);
             if (future.length < 10) continue;
 
-            let won = false;
-            const sl = sig.signal === 'LONG' ? entryPrice - atr * 2 : entryPrice + atr * 2;
-            const tp = sig.signal === 'LONG' ? entryPrice + atr * 2 : entryPrice - atr * 2;
-
-            for (const fc of future) {
-              if (sig.signal === 'LONG') {
-                if (fc.low <= sl) { won = false; break; }
-                if (fc.high >= tp) { won = true; break; }
-              } else {
-                if (fc.high >= sl) { won = false; break; }
-                if (fc.low <= tp) { won = true; break; }
-              }
-            }
-            if (!future.some(fc =>
-              (sig.signal === 'LONG' && (fc.low <= sl || fc.high >= tp)) ||
-              (sig.signal === 'SHORT' && (fc.high >= sl || fc.low <= tp))
-            )) {
-              const lastPrice = future[future.length - 1].close;
-              won = sig.signal === 'LONG' ? lastPrice > entryPrice : lastPrice < entryPrice;
-            }
+            // Etiquetado con los niveles y los costos REALES del sistema.
+            const etq = etiquetar(sig, window, entryPrice, future);
+            if (!etq) continue;
 
             allTrades.push({
               sym, tf,
               entryTime: candles[i].time,
-              result: won ? 'WIN' : 'LOSS',
-              pnl: won ? 0.02 : -0.01,
+              result: etq.gano ? 'WIN' : 'LOSS',
+              // Antes: 0.02 / -0.01 fijos, inventados. Ahora el neto medido.
+              pnl: etq.neto,
             });
           }
           await new Promise(r => setTimeout(r, 300));
-        } catch {}
+        } catch (e) {
+          console.error(`[RL] ${sym} ${tf}: ${e.message}`);
+        }
       }
     }
 
@@ -392,19 +494,44 @@ async function autoOptimize(config) {
       timestamp: new Date().toISOString(),
     }, null, 2), 'utf8');
     console.log(`[OPT] Parametros guardados en opt-all.json`);
-  } catch {}
+  } catch (e) {
+    console.error(`[OPT] no se pudieron guardar los parametros: ${e.message}`);
+  }
 
   console.log(`[OPT] Auto-optimizacion completada: ${STATE.optimizer.optimized} conjuntos`);
 }
 
 // ── CICLO DE ESCANEO ─────────────────────────────────────────────
+// evaluatePending devuelve los avisos de stop movil. Mandarlos es lo que hace
+// que el trailing exista fuera del backtest: el usuario opera a mano, y si nadie
+// le dice que mueva la orden, el stop se queda donde estaba.
+async function evaluarYAvisar(config) {
+  let avisos = [];
+  try {
+    avisos = await evaluatePending(fetchCandles) || [];
+  } catch (e) {
+    console.error('[TRACKER] fallo al evaluar pendientes: ' + e.message);
+    return;
+  }
+  for (const a of avisos) {
+    try {
+      const envio = await sendTelegram(config.telegram.token, config.telegram.chatId, buildTrailingMessage(a));
+      console.log(envio && envio.ok
+        ? '[TRAILING] Aviso enviado: ' + a.sym + ' ' + a.signal + ' stop -> ' + a.nivel
+        : '[TRAILING] No se pudo avisar de ' + a.sym + ': ' + (envio && envio.error));
+    } catch (e) {
+      console.error('[TRAILING] fallo al avisar de ' + a.sym + ': ' + e.message);
+    }
+  }
+}
+
 async function runCycle(config) {
   if (STATE.isScanning) return;
 
   if (STATE.paused) {
     STATE.session = 'Pausado';
     console.log('[SCANNER] Pausado - evaluando resultados pendientes...');
-    await evaluatePending(fetchCandles).catch(() => {});
+    await evaluarYAvisar(config);
     await evaluateSimTrades(fetchCandles).catch(() => {});
     return;
   }
@@ -413,12 +540,15 @@ async function runCycle(config) {
   STATE.session = session ? session.name : 'Fuera de horario';
   if (!session) {
     console.log('[SCANNER] Fuera de horario.');
-    await evaluatePending(fetchCandles).catch(() => {});
+    await evaluarYAvisar(config);
     await evaluateSimTrades(fetchCandles).catch(() => {});
     return;
   }
 
   STATE.isScanning = true;
+  // try/finally: si algo de aqui en adelante lanza o se cuelga, la bandera DEBE bajarse.
+  // Sin esto el escaner queda apagado para siempre y el panel sigue diciendo "Buscando".
+  try {
   STATE.scanCount++;
   STATE.lastScan = new Date().toISOString();
 
@@ -427,26 +557,17 @@ async function runCycle(config) {
   if (emergency.shouldStop) {
     console.log(`\n[EMERGENCY] SISTEMA PAUSADO:`);
     emergency.reasons.forEach(r => console.log(`   ❌ ${r.type}: ${r.message}`));
-    STATE.isScanning = false;
     return;
   }
 
   // ═══ UMBRAL ADAPTATIVO ═════════════════════════════════════════
   // Ajustar MIN_SCORE según win rate reciente
   const journalStats = getJournalStats();
-  let adaptiveMinScore = MIN_SCORE_STRUCTURE;
-  if (journalStats.totalTrades >= 10) {
-    if (journalStats.winRate >= 70) {
-      adaptiveMinScore = Math.max(80, MIN_SCORE_STRUCTURE - 5); // Más agresivo si gana
-    } else if (journalStats.winRate < 50) {
-      adaptiveMinScore = Math.min(95, MIN_SCORE_STRUCTURE + 5); // Más conservador si pierde
-    }
-  }
+  const adaptiveMinScore = umbralAdaptativo(journalStats.winRate, journalStats.totalTrades);
 
-  console.log(`\n[SCAN #${STATE.scanCount}] Sesion: ${session.name} | Calidad>=${adaptiveMinScore}/100 | ML: ${STATE.ml.trained ? 'ON' : 'OFF'} | WinRate: ${journalStats.winRate || 0}%`);
+  console.log(`\n[SCAN #${STATE.scanCount}] Sesion: ${session.name} | Calidad>=${adaptiveMinScore}/100 | ML: ${STATE.ml.trained ? 'entrenado (sin usar)' : 'OFF'} | WinRate: ${journalStats.winRate || 0}%`);
 
   const activeThisCycle = new Set();
-  sentThisCycle.clear();
 
   // ═══ CANDIDATOS DEL CICLO (para best-of-cycle) ════════════════
   let candidates = [];
@@ -462,7 +583,7 @@ async function runCycle(config) {
         if (candles && candles.length >= 50) {
           candlesByTF[tf] = candles;
           if (tf === '1h' || tf === config.tfs[0]) {
-            STATE.prices[sym] = candles[candles.length - 1].close;
+            STATE.prices[sym] = PRECIO_EN_VIVO[sym] ?? candles[candles.length - 1].close;
           }
         }
         await new Promise(r => setTimeout(r, 200));
@@ -471,14 +592,17 @@ async function runCycle(config) {
       if (Object.keys(candlesByTF).length < 2) continue;
 
       // ═══ FILTRO 1: TIME FILTER (evitar bajo volumen) ═══════════
-      const timeFilter = checkTimeFilter();
+      const timeFilter = checkTimeFilter();   // en vivo: ahora mismo
       if (!timeFilter.ok) {
         console.log(`   [TIME] ${sym} — ${timeFilter.sessionLabel} (${timeFilter.hour}h)`);
         continue;
       }
 
       // ═══ FILTRO 2: SPREAD FILTER ══════════════════════════════
-      const entryTF = Object.keys(candlesByTF).pop();
+      // MARCO_ENTRADA, no la ultima clave del objeto: con los marcos en orden
+      // 1h, 4h, 1d, .pop() daba '1d' y el sistema entraba en DIARIO, que es lo
+      // UNICO que no esta medido. 4h es la configuracion que mide el backtest.
+      const entryTF = candlesByTF[MARCO_ENTRADA] ? MARCO_ENTRADA : Object.keys(candlesByTF).pop();
       const spreadCheck = checkSpread(candlesByTF[entryTF]);
       if (!spreadCheck.ok) {
         console.log(`   [SPREAD] ${sym} — spread ${spreadCheck.spread}% > ${spreadCheck.maxSpreadPct}%`);
@@ -486,43 +610,43 @@ async function runCycle(config) {
       }
 
       // ═══ FILTRO 3: DYNAMIC SCORE (volatilidad) ════════════════
-      const dynamicScore = getDynamicMinScore(adaptiveMinScore, candlesByTF[entryTF]);
+      const dynamicScore = getDynamicMinScore(adaptiveMinScore, candlesByTF[entryTF], PISO_SCORE);
 
-      // ═══ ANÁLISIS DE ESTRUCTURA MULTI-TF ═══════════════════════
-      const multiTF = analyzeMultiTF(candlesByTF);
-      if (!multiTF || multiTF.percentage < dynamicScore.minScore) {
-        if (multiTF) {
-          STATE.structure[multiTF.quality]++;
-          if (multiTF.percentage < dynamicScore.minScore) STATE.structure.filtered++;
-        }
-        continue;
-      }
+      // ═══ LA DECISION (compartida con el backtester) ════════════
+      // Antes esta cadena vivia aqui dentro y el backtester tenia OTRA distinta
+      // (scoreSignal, escala 0-11): el backtest validaba un sistema que no era el
+      // que mandaba las alertas. Ahora los dos llaman a engine/decision.js.
+      const decision = decidirSenal({
+        velasPorTF:    candlesByTF,
+        marcoEntrada:  entryTF,
+        sym,
+        umbralMin:     dynamicScore.minScore,
+        // El umbral adaptativo movia SOLO la puerta de confluencia, que no es la
+        // que decide: la vinculante es la de calidad, que estaba fija en 70. Con
+        // el win rate ya midiendo dinero (commit e60b83d), que gobierne las dos.
+        scoreMinimo:   dynamicScore.minScore,
+        precioEntrada: STATE.prices[sym] || null,
+      });
 
-      // ═══ INDICADORES COMPLEMENTARIOS ═══════════════════════════
-      const indicators = complementaryIndicators(candlesByTF[entryTF]);
-
-      // ═══ SCORING FINAL ═════════════════════════════════════════
-      const structResult = structureScore(multiTF, indicators, sym, candlesByTF[entryTF]);
-
-      // Solo calidad 'strong' o 'elite'
-      if (structResult.quality !== 'strong' && structResult.quality !== 'elite') {
-        STATE.structure[structResult.quality]++;
+      if (decision.quality && decision.quality in STATE.structure) STATE.structure[decision.quality]++;
+      if (!decision.ok) {
         STATE.structure.filtered++;
-        console.log(`   [STRUCT] ${sym} ${structResult.quality} (${structResult.score}/100) — filtrado`);
+        console.log(`   [STRUCT] ${sym} ${decision.motivo} (${decision.score ?? 0}/100) — filtrado`);
         continue;
       }
 
-      STATE.structure[structResult.quality]++;
+      const multiTF     = decision.multiTF;
+      const indicators  = decision.indicators;
+      const structResult = {
+        score:     decision.score,
+        quality:   decision.quality,
+        reasons:   decision.reasons,
+        direction: decision.direccion,
+      };
 
       // ═══ FILTRO 4: INVALIDATION CHECK ═════════════════════════
       // Verificar que el precio no ya pasó la zona de entrada
       if (multiTF.pullbackSetup) {
-        const obBlocks = [];
-        for (const [tf, candles] of Object.entries(candlesByTF)) {
-          const struct = analyzeStructure(candles);
-          if (struct?.blocks) obBlocks.push(...struct.blocks);
-        }
-
         const pullbackZone = multiTF.pullbackSetup;
         const invalidation = checkInvalidation(
           candlesByTF[entryTF],
@@ -543,12 +667,8 @@ async function runCycle(config) {
         const struct = analyzeStructure(candles);
         if (struct?.blocks) blocksByTF[tf] = struct.blocks;
       }
-      const obConfluence = multiTFBlockConfluence(blocksByTF);
-      if (obConfluence?.isStrong) {
-        // Bonus de score por confluencia de OB
-        structResult.score = Math.min(100, structResult.score + 5);
-        structResult.reasons.push('ob_confluence_multi_tf');
-      }
+      // El bonus por confluencia de OB ya viene aplicado desde decidirSenal.
+      const obConfluence = decision.obConfluence;
 
       // ═══ FILTROS ADICIONALES ══════════════════════════════════
 
@@ -560,17 +680,29 @@ async function runCycle(config) {
         continue;
       }
 
-      // Correlación
-      const group = CORR_GROUPS.find(g => g.includes(sym)) || [sym];
-      const groupKey = group.sort().join('-');
-      const existing = sentThisCycle.get(groupKey);
-      if (existing && existing.dir === structResult.direction) {
-        if (structResult.score - existing.score < 10) {
-          console.log(`   [CORR] ${sym} descartada, ${existing.sym} ya tiene ${existing.dir} (${existing.score} vs ${structResult.score})`);
-          continue;
-        }
+      // Enfriamiento: no repetir el mismo par y la misma direccion.
+      // session.cooldownMs tambien estaba muerto; ahora se usa.
+      const enfr = enEnfriamiento(
+        alertCooldown, sym, structResult.direction, Date.now(),
+        session?.cooldownMs ?? ENFRIAMIENTO_POR_DEFECTO_MS,
+      );
+      if (enfr.bloqueado) {
+        console.log(`   [ENFRIAMIENTO] ${sym} ${structResult.direction} bloqueado (espera ${Math.ceil(enfr.restanMs / 60000)} min)`);
+        continue;
       }
-      sentThisCycle.set(groupKey, { dir: structResult.direction, score: structResult.score, sym });
+
+      // La correlacion NO se filtra aqui. Habia un filtro que se quedaba con el
+      // PRIMER par del grupo que se procesaba y tiraba los siguientes salvo que
+      // superaran por 10 puntos. Pero las alertas se eligen DESPUES, ordenando
+      // candidates por puntuacion, asi que descartaba por ORDEN DE LLEGADA antes
+      // de que el mejor llegara a la lista. Medido: el 2026-11-13 mandaba SOL (70)
+      // y tiraba ADA (74). Pasaba poco -2 momentos de 233 tenian dos señales del
+      // grupo en la misma direccion- pero era un fallo de verdad.
+      //
+      // Quien filtra es analyzeCorrelation() -> detectRedundantSignals(), que ya
+      // estaba y lo hace bien: misma direccion + correlacion MEDIDA > 0.8, y se
+      // queda la de MAYOR puntuacion. Ademas trabaja sobre la lista completa y
+      // despues de los ajustes de score, que el filtro de aqui ni veia.
 
       // RL Agent — MODO ELITE HUNTER
       STATE.agent.decisions++;
@@ -620,6 +752,12 @@ async function runCycle(config) {
       candidates.push({
         sym,
         direction: structResult.direction,
+        entry: decision.entry,
+        sl:    decision.sl,
+        t1:    decision.t1,
+        t2:    decision.t2,
+        rr:    decision.rr,
+        regimen: decision.regimen,
         score: structResult.score,
         quality: structResult.quality,
         reasons: structResult.reasons,
@@ -660,14 +798,12 @@ async function runCycle(config) {
   const posCheck = canOpenPosition(3); // Máximo 3 posiciones abiertas
   if (!posCheck.canOpen) {
     console.log(`[SCAN #${STATE.scanCount}] Límite de posiciones alcanzado (${posCheck.openCount}/${posCheck.maxPositions}).`);
-    STATE.isScanning = false;
     return;
   }
 
   // ═══ BEST-OF-CYCLE: Solo la señal #1 ══════════════════════════
   if (candidates.length === 0) {
     console.log(`[SCAN #${STATE.scanCount}] Sin señales de calidad este ciclo.`);
-    STATE.isScanning = false;
     return;
   }
 
@@ -690,8 +826,17 @@ async function runCycle(config) {
       macro: multiTF.macroDirection,
       pullback: multiTF.pullbackSetup?.zone,
       atr: indicators?.atrPct || 0,
+      // NIVELES: antes sig.sl, sig.t1, sig.t2 y sig.rr no existian, asi que la
+      // alerta de Telegram imprimia "—" en Stop/Target/R:R, el diario guardaba
+      // stopLoss: undefined y el evaluador no tenia contra que medir.
+      price: cand.entry,
+      entry: cand.entry,
+      sl:    cand.sl,
+      t1:    cand.t1,
+      t2:    cand.t2,
+      rr:    cand.rr,
       mlConfidence: null,
-      regime: null,
+      regime: cand.regimen,
       agentSizing: agentSizing || { multiplier: 1.0, label: 'NORMAL' },
       newsScore: newsContext?.score || 0,
       newsLevel: newsContext?.level || 'none',
@@ -726,7 +871,11 @@ async function runCycle(config) {
         positionSize: agentSizing?.multiplier || 1,
         riskReward: sig.rr,
       });
-    } catch (_) {}
+    } catch (e) {
+      // Si el diario falla en silencio, la validacion mide un subconjunto
+      // sesgado y nunca lo sabremos.
+      console.error(`[DIARIO] no se pudo anotar ${sym} ${entryTF}: ${e.message}`);
+    }
 
     // ═══ SIM TRADING: Ejecutar trade simulado ═════════════════
     try {
@@ -740,12 +889,16 @@ async function runCycle(config) {
         reasons: reasons.slice(0, 5),
         agentConfidence: cand.agentConfidence || 0,
         newsScore: newsContext?.score || 0,
-        regime: cand.newsContext?.level || 'unknown',
+        // Antes guardaba aqui el nivel de NOTICIA, no el regimen de mercado.
+        regime: cand.regimen || 'unknown',
         stopLoss: sig.sl,
         takeProfit: sig.t1,
         riskReward: sig.rr,
+        atr: sig.atr,              // sin esto la cuenta de papel no puede mover el stop
       });
-    } catch (_) {}
+    } catch (e) {
+      console.error(`[PAPEL] no se pudo abrir la operacion de ${sym}: ${e.message}`);
+    }
 
     // Track
     trackSignal(sym, entryTF, sig, false, {
@@ -761,15 +914,29 @@ async function runCycle(config) {
     const cdKey = `${sym}-${direction}`;
     alertCooldown[cdKey] = Date.now();
     lastDirSent[sym] = { dir: direction, time: Date.now() };
+    guardarCooldown();
     activeThisCycle.add(sym);
 
     // Enviar a Telegram
     try {
       const msg = buildAlertMessage(sym, entryTF, sig);
-      await sendTelegram(config.telegram.token, config.telegram.chatId, msg);
-      console.log(`   ✅ [ENVIADO] ${sym} ${entryTF} ${direction} — Score: ${score}/100 (${quality})`);
+      const envio = await sendTelegram(config.telegram.token, config.telegram.chatId, msg);
+      if (envio?.ok) {
+        STATE.telegram.enviados++;
+        console.log(`   ✅ [ENVIADO] ${sym} ${entryTF} ${direction} — Score: ${score}/100 (${quality})`);
+      } else {
+        // La alerta es el UNICO producto de este sistema: si no llega, no se dice que llego.
+        STATE.telegram.fallidos++;
+        STATE.telegram.ultimoError = envio?.error || `HTTP ${envio?.status || '?'}`;
+        STATE.telegram.ultimoFallo = new Date().toISOString();
+        STATE.errors.push({ time: new Date().toISOString(), sym, error: `Telegram: ${STATE.telegram.ultimoError}` });
+        console.error(`   ❌ [NO ENVIADO] ${sym} ${entryTF} ${direction} — ${STATE.telegram.ultimoError}`);
+      }
     } catch (e) {
-      console.error(`   ❌ Error enviando ${sym}:`, e.message);
+      STATE.telegram.fallidos++;
+      STATE.telegram.ultimoError = e.message;
+      STATE.telegram.ultimoFallo = new Date().toISOString();
+      console.error(`   ❌ [NO ENVIADO] ${sym}:`, e.message);
     }
 
     // Guardar señal activa
@@ -792,10 +959,9 @@ async function runCycle(config) {
   const removed = before - Object.keys(STATE.signals).length;
   if (removed > 0) console.log(`   ${removed} señal(es) vencida(s) eliminada(s).`);
 
-  await evaluatePending(fetchCandles).catch(() => {});
+  await evaluarYAvisar(config);
   await evaluateSimTrades(fetchCandles).catch(() => {});
 
-  STATE.isScanning = false;
   const structInfo = ` | Struct: ${STATE.structure.elite} elite, ${STATE.structure.strong} strong, ${STATE.structure.filtered} filtradas`;
   const agentInfo = STATE.agent.trained
     ? ` | Agent: ${STATE.agent.traded} traded, ${STATE.agent.skipped} skipped`
@@ -811,7 +977,13 @@ async function runCycle(config) {
     try {
       const qTablePath = join(DATA_DIR, 'agent-qtable.json');
       writeFileSync(qTablePath, JSON.stringify(exportQTable()), 'utf8');
-    } catch {}
+    } catch (e) {
+      console.error(`[RL] no se pudo guardar la Q-table: ${e.message}`);
+    }
+  }
+
+  } finally {
+    STATE.isScanning = false;
   }
 }
 
@@ -837,7 +1009,7 @@ export async function startScanner(config) {
     }
 
     // Auto-optimizar si no hay parametros guardados
-    if (Object.keys(STATE.optimizedParams).length === 0) {
+    if (OPTIMIZADOR_ACTIVO && Object.keys(STATE.optimizedParams).length === 0) {
       try {
         await autoOptimize(config);
       } catch (e) {
@@ -846,9 +1018,43 @@ export async function startScanner(config) {
     }
   });
 
-  runCycle(config);
-  setInterval(() => runCycle(config), 15 * 60 * 1000); // Cada 15 minutos (calidad > cantidad)
+  cargarCooldown();
+
+  const ciclo = () => runCycle(config).catch(e => {
+    STATE.errors.push({ time: new Date().toISOString(), error: e?.message || String(e) });
+    console.error('[SCAN] Error no atrapado:', e?.stack || e);
+  });
+  ciclo();
+  setInterval(ciclo, CICLO_MS); // Cada 15 minutos (calidad > cantidad)
 
   // Re-optimizar cada 6 horas
-  setInterval(() => autoOptimize(config).catch(e => console.error('[OPT] Error:', e.message)), OPT_RETRAIN_MS);
+  if (OPTIMIZADOR_ACTIVO) {
+    setInterval(() => autoOptimize(config).catch(e => console.error('[OPT] Error:', e.message)), OPT_RETRAIN_MS);
+  } else {
+    console.log('[OPT] Optimizador apagado: su salida no la lee nadie (getOptimizedWeights tiene 0 llamadas).');
+  }
+}
+
+// ── SALUD DEL ESCANER (para /ping) ───────────────────────────────
+// Antes /ping devolvia {ok:true} siempre: cualquier monitor externo veia verde
+// con el escaner muerto. Ahora compara el ultimo escaneo contra el intervalo.
+export function scannerHealth() {
+  const ultimo   = STATE.lastScan ? new Date(STATE.lastScan).getTime() : null;
+  const atrasoMs = ultimo ? Date.now() - ultimo : null;
+  const limiteMs = CICLO_MS * 2.5;  // dos ciclos y medio sin escanear = muerto
+  const vivo     = STATE.paused
+    ? true
+    : (STATE.daemonActive && ultimo !== null && atrasoMs < limiteMs);
+  return {
+    ok: vivo,
+    time: new Date().toISOString(),
+    daemonActive: STATE.daemonActive,
+    isScanning:   STATE.isScanning,
+    paused:       STATE.paused,
+    lastScan:     STATE.lastScan,
+    minutosDesdeUltimoEscaneo: atrasoMs === null ? null : Math.round(atrasoMs / 60000),
+    limiteMinutos: Math.round(limiteMs / 60000),
+    scanCount:    STATE.scanCount,
+    telegram:     STATE.telegram,
+  };
 }

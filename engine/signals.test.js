@@ -15,12 +15,27 @@ import {
 
 import { hurstExponent, calcFLDReal, optimalFLDPeriods, hurstPhase } from './hurst.js';
 
+// Azar CON SEMILLA. Con Math.random() esta prueba fallaba sola en 1 de cada 4
+// corridas ("detects trending regime"), lo que entrena a ignorar el rojo.
+function prng(semilla) {
+  let a = semilla >>> 0;
+  return () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 function genCandles(n, base = 100, trend = 0) {
+  // La semilla depende de los argumentos: cada escenario es distinto pero siempre
+  // el mismo entre corridas.
+  const rnd = prng(Math.round((n * 7919) + (base * 104729) + (trend * 1299709)));
   const out = [];
   let p = base;
   for (let i = 0; i < n; i++) {
-    p += trend + (Math.random() - 0.5) * 2;
-    out.push({ time: 1000 + i, open: p - 0.5, high: p + 1, low: p - 1, close: p, vol: 1000 + Math.random() * 500 });
+    p += trend + (rnd() - 0.5) * 2;
+    out.push({ time: 1000 + i, open: p - 0.5, high: p + 1, low: p - 1, close: p, vol: 1000 + rnd() * 500 });
   }
   return out;
 }
@@ -276,7 +291,13 @@ import { analyzeFundingRate, analyzeOpenInterest, analyzeLongShortRatio, funding
 import { analyzeMultiTF, complementaryIndicators, structureScore } from './confluence.js';
 import { detectNews, NEWS_REWARDS, newsPositionSize, newsSLTPAdjustment } from './news.js';
 import { checkPortfolioRisk, registerPosition, registerPositionClose, checkEmergencyStop, getPortfolioSummary, resetPortfolio } from './portfolio.js';
-import { logTrade, closeTrade, getJournalStats, getRecentTrades, getErrorAnalysis, getLessonsLearned } from './journal.js';
+// El diario de las pruebas va a una carpeta temporal: antes estas mismas pruebas
+// escribian 380 operaciones falsas en data/trade-journal.json, el de produccion.
+import { mkdtempSync } from 'node:fs';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+process.env.JOURNAL_DATA_DIR = mkdtempSync(join(tmpdir(), 'jnl-'));
+const { logTrade, closeTrade, getJournalStats, getRecentTrades, getErrorAnalysis, getLessonsLearned } = await import('./journal.js');
 import { liveLearn, liveLearnSkip, getAgentLiveStatus } from './agent.js';
 
 // ── RISK MODULE ──────────────────────────────────────────────────
@@ -1434,9 +1455,10 @@ describe('Hurst Exponent', () => {
 
   it('detects mean-reverting regime', () => {
     const candles = [];
+    const rnd = prng(20261214);
     let p = 100;
     for (let i = 0; i < 200; i++) {
-      p += (Math.random() - 0.5) * 4;
+      p += (rnd() - 0.5) * 4;
       p = Math.max(90, Math.min(110, p));
       candles.push({ time: i, open: p - 0.5, high: p + 1, low: p - 1, close: p, vol: 1000 });
     }
